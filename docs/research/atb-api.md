@@ -1,0 +1,117 @@
+# ATB API research
+
+**Updated:** 2026-12-08  
+**Status:** Documented from official oferta + community `atb-api` / `atb-mcp` (unofficial). Live login/receipt spike still to run on-device.
+
+## Verdict for grocery-cards
+
+| Need | Feasible? | How |
+|---|---|---|
+| Till loyalty code | **Unclear / likely dynamic** | Official oferta: **Data Matrix** generated in the ATB app — not a plastic card number. Static paste may fail at checkout. |
+| Purchase / e-receipt history | **Yes (unofficial)** | Auth + `POST …/getReceipts` |
+| Catalog / promos | **Yes (unofficial)** | `api.zakaz.atbmarket.com` + multisearch (no auth for many reads) |
+
+Unlike Silpo, there is **no official public MCP/OAuth guest API**. Path = reverse‑engineered mobile HTTP (same class as community `atb-api`).
+
+## Official product facts (оферта)
+
+- Loyalty program **«АТБільше»** requires the mobile app + phone auth.
+- Till ID is a **Data Matrix** from the app, scanned before payment.
+- Successful scan → cheque shows «Ідентифіковано» + encrypted client code (not PII).
+- E-receipts land in the app (~10s) and are kept **~90 days** in-app.
+- Source: [atbmarket.com/oferta](https://www.atbmarket.com/oferta)
+
+## Unofficial backend map (from ArturLys/atb-api API.md)
+
+| Role | Base |
+|---|---|
+| Online store | `https://api.zakaz.atbmarket.com/api/v3` |
+| SMS register | `https://mobapp.atbmarket.com/register` |
+| OIDC | `https://mobapp.atbmarket.com/auth` |
+| Profile | `https://clientstorage.atbmarket.com/UserInfo` |
+| E-receipts | `https://ereceipt.atbmarket.com/EReceipt_MP/eReceipts/1.0` |
+| Barcodes / customer (suspect loyalty) | `https://customer.atbmarket.com/CustomerAPI/6/api` *(declared in `atb-api` client, **not implemented** yet)* |
+| Search | `https://api.multisearch.io/?id=11280&key=…&lang=uk` |
+
+### Store request headers (zakaz)
+
+- `Accept: application/json` (without this, Yii may return XML)
+- `testzonetoken: VF63PZSVqnKypU` (internal; can change)
+- `Shop-ID: <shop.id>`
+- `Authorization: Bearer <id_token>` — ATB uses the OIDC **`id_token`** (ES256), not only `access_token`
+
+### Cloudflare note
+
+Desktop Python often needs `curl_cffi` TLS impersonation. **On-device Expo/fetch** may behave differently (real device TLS). Expect 403s until headers/UA are tuned.
+
+## Auth: 5-step OIDC PKCE + SMS OTP
+
+`client_id=third_mobile`, scope `openid phone`.
+
+1. `POST https://mobapp.atbmarket.com/register/login`  
+   - Basic auth (community client embeds a known basic credential)  
+   - Body: `{ "phoneNumber": "+380…" }` → `{ token }` (smsToken)
+2. `GET https://mobapp.atbmarket.com/auth/auth` + PKCE `code_challenge` → interaction `uid`
+3. `POST …/third_mobile/interaction/{uid}/login` form: `token` + `otp`
+4. Follow `returnTo` → authorization `code`
+5. `POST …/auth/token` (`authorization_code` + `code_verifier`) → `access_token`, `id_token`, `refresh_token`
+
+Community CLI: `atb login --phone +380…` → session in `~/.config/atb/session.json`.
+
+## Purchase history (e-receipts)
+
+```http
+POST https://ereceipt.atbmarket.com/EReceipt_MP/eReceipts/1.0/getReceipts
+Authorization: Bearer <id_token>
+Accept: application/json
+Content-Type: application/json
+
+{
+  "clientId": "+380XXXXXXXXX",
+  "checkSortBy": "date",
+  "checkOffset": 0,
+  "checkLimit": 20
+}
+```
+
+Also online orders (auth): `GET /orders/active`, `GET /orders/completed` on zakaz API.
+
+**Mapping to our SQLite:** store=`atb`, `external_id` = receipt/check id, items from receipt lines when present in response (confirm live shape during spike).
+
+## Loyalty Data Matrix (till) — open questions
+
+1. Oferta says the code is **app-generated Data Matrix** → likely **time-limited / signed**, not a static string.
+2. `BARCODES_API_URL` exists in community client but has **no methods yet** → strong hint the till payload lives under `customer.atbmarket.com/CustomerAPI/6/api`.
+3. Until that endpoint is reverse‑engineered (mitm of official app while opening loyalty screen), v1 should:
+   - Keep **paste** for experiments
+   - Prefer **OTP login + receipt sync** for history
+   - For till: deep-link / “open ATB app” fallback if Data Matrix cannot be reproduced
+
+## Spike checklist
+
+- [x] Map origins, auth, receipts from community docs
+- [x] Confirm till code type from oferta (Data Matrix, app-generated)
+- [x] App implementation: `src/atb/auth.ts` + `src/atb/receipts.ts` + ATB setup OTP UI
+- [ ] Live OTP login on device with your phone (watch for Cloudflare / redirect quirks in RN fetch)
+- [ ] Capture one `getReceipts` JSON → tighten `receipt_items` field mapping
+- [ ] Mitm / log official app call that returns Data Matrix payload (`CustomerAPI` likely)
+- [ ] Decide: render Data Matrix in-app vs open official ATB for till only
+
+## Risks
+
+- Unofficial APIs + Cloudflare + rotating `testzonetoken`
+- Static QR paste may **not** work at till (Data Matrix dynamic)
+- Basic auth / client_id in community clients are app secrets — treat as fragile
+- Read-only personal use; never auto-checkout/pay
+
+## Recommended next build step
+
+1. **ATB phone OTP login** in grocery-cards (mirror Silpo setup UX).  
+2. **Sync e-receipts → SQLite** when login works.  
+3. Parallel: capture loyalty Data Matrix API from the official app (wireless debug / proxy) for till code.
+
+References:
+
+- [ArturLys/atb-api](https://github.com/ArturLys/atb-api)  
+- [ArturLys/atb-mcp](https://github.com/ArturLys/atb-mcp) (`API.md`)  
+- [ATB оферта](https://www.atbmarket.com/oferta)

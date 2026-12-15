@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Grocery Cards",
+    "slug": "grocery-cards",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "grocerycards",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ua.personal.grocerycards"
+    },
+    "android": {
+      "package": "ua.personal.grocerycards",
+      "adaptiveIcon": {
+        "backgroundColor": "#0F1410",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-web-browser"
+    ]
+  }
+}
