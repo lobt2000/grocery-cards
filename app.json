@@ -28,6 +28,12 @@
       "expo-secure-store",
       "expo-sqlite",
       "expo-web-browser"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "bd8e4c7a-ae16-4e15-9f41-1e1c3e5ee540"
+      }
+    },
+    "owner": "lobt2000s-team"
   }
 }
