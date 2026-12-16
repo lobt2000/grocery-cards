@@ -11,20 +11,31 @@ Sideload only — not for Play Store.
 - ATB: paste loyalty code (API research in `docs/research/atb-api.md`)
 - SQLite: `receipts` / `receipt_items` / `sync_state` for later “often buy ↔ promo” algorithm
 
-## Run
+## Run (Expo Go / dev)
 
 ```bash
 npm install
 npx expo start
 ```
 
-Dev build / APK:
+Then press `a` for Android emulator/device.
+
+## Personal APK
+
+Requires Android SDK (or EAS):
 
 ```bash
-npx expo run:android
-# or
-npx eas build -p android --profile preview
+npx expo prebuild --platform android
+npx expo run:android --variant release
 ```
+
+Or with EAS (cloud):
+
+```bash
+npx eas-cli build --platform android --profile preview
+```
+
+Install the APK on your phone (enable install from unknown sources).
 
 ## Docs
 
