@@ -6,6 +6,8 @@ import {
   extractPriceCents,
   isPlausibleShelfPriceCents,
 } from '../util/match';
+import { rememberBrand } from '../util/brandLexicon';
+import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
 import { catalogHitAcceptable, exclusiveStoreForName } from '../util/storeBrands';
 import {
@@ -118,6 +120,21 @@ function packFromSilpoRow(name: string, o: Record<string, unknown>): PackInfo {
   return parsePackInfo(name, { byWeightHint: false, store: 'silpo' });
 }
 
+/**
+ * Сільпо майже ніколи не пише фасовку в назві («Молоко «Ферма» 2,5%»), вона лише в `displayRatio`
+ * («900г», «0,75л», «4*100г», «10шт»). Без неї не працюють ні фільтр фасовки, ні ціна за кг.
+ * Для вагового `displayRatio` — це підпис ціни («100г»), а не фасовка.
+ */
+export function withPackSize(title: string, o: Record<string, unknown>): string {
+  const ratio = String(o.ratio ?? '').trim().toLowerCase();
+  if (ratio !== 'шт' && ratio !== 'уп') return title;
+  const label = typeof o.displayRatio === 'string' ? o.displayRatio.trim() : '';
+  if (!/^\d/.test(label)) return title;
+  const p = parseProductName(title);
+  if (p.volumeMl || p.weightG || p.count) return title;
+  return `${title} ${label}`;
+}
+
 function silpoImageUrl(icon: unknown): string | null {
   if (typeof icon !== 'string' || !icon.trim()) return null;
   if (/^https?:\/\//i.test(icon)) return icon;
@@ -127,8 +144,9 @@ function silpoImageUrl(icon: unknown): string | null {
 function mapProduct(row: unknown): SilpoCatalogHit | null {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   const o = row as Record<string, unknown>;
-  const name = String(o.title ?? o.name ?? o.productName ?? '').trim();
-  if (!name) return null;
+  const title = String(o.title ?? o.name ?? o.productName ?? '').trim();
+  if (!title) return null;
+  const name = withPackSize(title, o);
 
   // Критично: `displayPrice` при displayRatio=100г — це ₴/100 г (24.62),
   // а `price` при ratio=кг — справжня ₴/кг (246.17). НЕ брати displayPrice першим.
@@ -167,7 +185,9 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     typeof brandRaw === 'string' && brandRaw.trim() && brandRaw.trim() !== 'Без ТМ'
       ? brandRaw.trim()
       : null;
-  const pack = packFromSilpoRow(name, o);
+  rememberBrand(brand);
+  // Назва без доданої фасовки: «… 100г» тут означало б ціну за 100 г
+  const pack = packFromSilpoRow(title, o);
   const imageUrl =
     silpoImageUrl(o.icon) ??
     (typeof o.image === 'string' ? silpoImageUrl(o.image) : null) ??
@@ -199,37 +219,35 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
   };
 }
 
-function acceptSilpoHit(query: string, mapped: SilpoCatalogHit | null): SilpoCatalogHit | null {
-  if (!mapped) return null;
-  if (
-    !catalogHitAcceptable({
-      queryName: query,
-      hitName: mapped.name,
-      hitBrand: mapped.brand,
-      targetStore: 'silpo',
-    })
-  ) {
-    return null;
-  }
-  return mapped;
-}
-
-function filterHits(query: string, rows: unknown[], limit: number): SilpoCatalogHit[] {
+function filterPass(query: string, hits: SilpoCatalogHit[], limit: number, ignoreBrand: boolean) {
   const scored: { hit: SilpoCatalogHit; score: number }[] = [];
   const seen = new Set<string>();
-  for (const row of rows) {
-    const hit = acceptSilpoHit(query, mapProduct(row));
-    if (!hit) continue;
+  for (const hit of hits) {
+    const accepted = catalogHitAcceptable({
+      queryName: query,
+      hitName: hit.name,
+      hitBrand: hit.brand,
+      targetStore: 'silpo',
+      ignoreBrand,
+    });
+    if (!accepted) continue;
     const key = hit.name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     scored.push({
       hit,
-      score: scoreProductRelevance(query, hit.name).score,
+      score: scoreProductRelevance(query, hit.name, { hitBrand: hit.brand, ignoreBrand }).score,
     });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((x) => x.hit);
+}
+
+/** Той самий бренд; якщо мережа його не продає (Наша Ряба в Сільпо) — замінники іншого бренду. */
+function filterHits(query: string, rows: unknown[], limit: number): SilpoCatalogHit[] {
+  const hits = rows.map(mapProduct).filter((h): h is SilpoCatalogHit => h != null);
+  const strict = filterPass(query, hits, limit, false);
+  return strict.length ? strict : filterPass(query, hits, limit, true);
 }
 
 async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<unknown[]> {
@@ -254,6 +272,24 @@ async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<un
   return Array.isArray(data.items) ? data.items : [];
 }
 
+/** EAN/UPC: однакові в обох мережах. Пошук Сільпо за ним віддає рівно цей товар. */
+const BARCODE_RE = /^\d{8,14}$/;
+
+/**
+ * Товар за штрихкодом (з чека АТБ). Порожньо — Сільпо його не продає (або немає в наявності).
+ * Більше двох результатів — це вже не точний збіг, а повнотекстовий пошук цифр.
+ */
+export async function searchSilpoByBarcode(barcode: string): Promise<SilpoCatalogHit[]> {
+  const code = barcode.trim();
+  if (!BARCODE_RE.test(code)) return [];
+  const rows = await fetchSilpoEcomRaw(code, 3);
+  if (!rows.length || rows.length > 2) return [];
+  return rows
+    .map(mapProduct)
+    .filter((h): h is SilpoCatalogHit => h != null)
+    .map((h) => ({ ...h, productKeys: [...new Set([code, ...h.productKeys])] }));
+}
+
 /** Stop expanding the search once this many acceptable hits are found. */
 const ENOUGH_HITS = 3;
 
@@ -263,7 +299,7 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
   if (q.length < 2) return [];
   if (exclusiveStoreForName(q) === 'atb') return [];
 
-  const queries = expandSearchQueries(q);
+  const queries = expandSearchQueries(q, 'silpo');
   const fetchLimit = Math.max(limit * 3, 16);
   let failure: unknown = null;
   const fetchOne = async (sq: string) => {
@@ -279,7 +315,7 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
   const first = await fetchOne(queries[0] ?? q);
   let hits = filterHits(q, first, limit);
   if (hits.length < Math.min(limit, ENOUGH_HITS) && queries.length > 1) {
-    const rest = await Promise.all(queries.slice(1, 4).map(fetchOne));
+    const rest = await Promise.all(queries.slice(1, 5).map(fetchOne));
     hits = filterHits(q, [...first, ...rest.flat()], limit);
   }
   // Empty because a request failed is not a real miss — callers must not cache it.
@@ -307,27 +343,45 @@ export async function fetchSilpoPromotionProducts(limit = 80): Promise<SilpoCata
  * MCP більше не блокує «Часто купую».
  * A query whose search failed is absent from the map (an empty list is a real miss).
  */
+export type SilpoLookup = { query: string; barcode?: string | null };
+
+/** Штрихкод спершу (точний товар), інакше пошук за назвою. */
+async function lookupOne(item: SilpoLookup, limit: number): Promise<SilpoCatalogHit[]> {
+  if (item.barcode && BARCODE_RE.test(item.barcode.trim())) {
+    try {
+      const exact = await searchSilpoByBarcode(item.barcode);
+      if (exact.length) return exact;
+    } catch {
+      // name search below
+    }
+  }
+  return searchSilpoEcom(item.query, limit);
+}
+
+/**
+ * Keyed by query (plain strings) or by `query + barcode` for lookups with a barcode — use
+ * `silpoLookupKey`. A lookup whose search failed is absent from the map (empty list = real miss).
+ */
 export async function lookupSilpoVariantsBatch(
-  queries: string[],
+  lookups: (string | SilpoLookup)[],
   limitPerQuery = 6,
 ): Promise<Map<string, SilpoCatalogHit[]>> {
   const out = new Map<string, SilpoCatalogHit[]>();
-  const unique: string[] = [];
-  const seenQ = new Set<string>();
-  for (const q of queries) {
-    const t = q.trim();
-    if (!t || seenQ.has(t)) continue;
-    seenQ.add(t);
-    unique.push(t);
+  const unique = new Map<string, SilpoLookup>();
+  for (const l of lookups) {
+    const item = typeof l === 'string' ? { query: l } : l;
+    const query = item.query.trim();
+    if (!query) continue;
+    unique.set(silpoLookupKey({ ...item, query }), { ...item, query });
   }
 
-  const queue = [...unique];
+  const queue = [...unique.entries()];
   const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
     while (queue.length) {
-      const q = queue.shift();
-      if (!q) return;
+      const next = queue.shift();
+      if (!next) return;
       try {
-        out.set(q, await searchSilpoEcom(q, limitPerQuery));
+        out.set(next[0], await lookupOne(next[1], limitPerQuery));
       } catch {
         // left out of the map
       }
@@ -335,6 +389,11 @@ export async function lookupSilpoVariantsBatch(
   });
   await Promise.all(workers);
   return out;
+}
+
+export function silpoLookupKey(item: SilpoLookup): string {
+  const code = item.barcode?.trim();
+  return code && BARCODE_RE.test(code) ? `${item.query.trim()}\u0000${code}` : item.query.trim();
 }
 
 export async function lookupSilpoVariants(query: string, limit = 8): Promise<SilpoCatalogHit[]> {

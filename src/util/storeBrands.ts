@@ -9,14 +9,23 @@ export const SILPO_EXCLUSIVE_BRANDS = [
   'premia',
   'повна чаша',
   'повна чашка',
+  'сільпо',
+  'власна кондитерська',
 ] as const;
 
-/** ATB private-label phrases (Silpo does not sell these). */
+/**
+ * ATB private-label phrases (Silpo does not sell these). Taken from ATB's own
+ * `label: "Власна марка АТБ"`; Глобино carries that label too but is sold in Silpo, so it is not here.
+ */
 export const ATB_EXCLUSIVE_BRANDS = [
   'своя лінія',
   'своя линия',
   'розумний вибір',
   'разумный выбор',
+  'щоденний збір',
+  'день у день',
+  'шеф кухар',
+  'de luxe foods',
 ] as const;
 
 /** Whole-phrase match so «премія» does not match «преміум». */
@@ -52,7 +61,7 @@ export function exclusiveStoreForName(name: string): StoreId | null {
 export function stripExclusiveBrand(name: string): string {
   let out = name;
   for (const brand of [...SILPO_EXCLUSIVE_BRANDS, ...ATB_EXCLUSIVE_BRANDS]) {
-    const phrase = brand.split(' ').join('\\s+');
+    const phrase = brand.split(' ').join('[\\s-]+');
     out = out.replace(
       new RegExp(`(^|[^a-zа-яіїєґё])[«"“]?${phrase}[»"”]?(?![a-zа-яіїєґё])`, 'gi'),
       '$1 ',
@@ -88,6 +97,8 @@ export function catalogHitAcceptable(opts: {
   hitBrand?: string | null;
   targetStore: StoreId;
   allowSubstitute?: boolean;
+  /** Same product of another brand (the query's brand is not sold in this chain). */
+  ignoreBrand?: boolean;
 }): boolean {
   const queryName = opts.allowSubstitute
     ? stripExclusiveBrand(opts.queryName) || opts.queryName
@@ -107,7 +118,10 @@ export function catalogHitAcceptable(opts: {
     if (queryBrand && !containsBrandPhrase(hitBlob, queryBrand)) return false;
   }
 
-  const rel = scoreProductRelevance(queryName, hitBlob || opts.hitName);
+  const rel = scoreProductRelevance(queryName, opts.hitName, {
+    hitBrand: opts.hitBrand,
+    ignoreBrand: opts.ignoreBrand,
+  });
   return rel.ok && rel.score >= 40;
 }
 

@@ -136,6 +136,9 @@ const MIGRATIONS: Migration[] = [
   -- Rows written by branch builds have another shape (no productKeys); it is only a cache.
   DELETE FROM often_buy_cache;
   `,
+  // v4: matching rework (Silpo pack sizes, brand fields, per-chain search queries). Cached hits lack
+  // pack sizes and cached misses came from the old search strings, so drop the cache.
+  `DELETE FROM often_buy_cache;`,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {

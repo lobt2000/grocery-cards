@@ -6,6 +6,7 @@
  */
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { collectProductKeys, extractPriceCents } from '../util/match';
+import { rememberBrand } from '../util/brandLexicon';
 import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
 import { catalogHitAcceptable, exclusiveStoreForName } from '../util/storeBrands';
@@ -104,6 +105,7 @@ function toHit(o: Row): AtbCatalogHit | null {
   const name = String(o.title ?? o.name ?? '').trim();
   if (!name) return null;
   const brand = typeof o.brand === 'string' && o.brand.trim() ? o.brand.trim() : null;
+  rememberBrand(brand);
   // zakaz: newPrice/oldPrice strings; multisearch: price/oldprice numbers
   const priceCents =
     extractPriceCents({ price: o.newPrice ?? o.price }) ??
@@ -128,7 +130,27 @@ function toHit(o: Row): AtbCatalogHit | null {
   };
 }
 
-async function searchMultisearch(query: string, limit: number): Promise<AtbCatalogHit[]> {
+/**
+ * multisearch відповідає 403 на сплеск запитів (≈300 за 2–3 хв з однієї IP), і блок тримається довго.
+ * Тому запити йдуть по одному з паузою; результати однаково кешуються на години.
+ */
+const SEARCH_GAP_MS = 400;
+let searchChain: Promise<unknown> = Promise.resolve();
+
+function throttled<T>(fn: () => Promise<T>): Promise<T> {
+  const run = searchChain.then(fn, fn);
+  searchChain = run.then(
+    () => new Promise((r) => setTimeout(r, SEARCH_GAP_MS)),
+    () => new Promise((r) => setTimeout(r, SEARCH_GAP_MS)),
+  );
+  return run;
+}
+
+function searchMultisearch(query: string, limit: number): Promise<AtbCatalogHit[]> {
+  return throttled(() => searchMultisearchNow(query, limit));
+}
+
+async function searchMultisearchNow(query: string, limit: number): Promise<AtbCatalogHit[]> {
   const url = new URL(SEARCH_URL);
   url.searchParams.set('query', query);
   url.searchParams.set('q', query);
@@ -299,7 +321,8 @@ async function searchZakaz(query: string, limit: number): Promise<AtbCatalogHit[
   for (const row of lists.flat()) {
     const hit = toHit(row);
     if (!hit) continue;
-    const { ok, score } = scoreProductRelevance(query, hit.name);
+    // Лише відбір кандидатів: бренд перевірить lookupAtbVariants (і за потреби візьме замінник)
+    const { ok, score } = scoreProductRelevance(query, hit.name, { hitBrand: hit.brand, ignoreBrand: true });
     if (ok) scored.push({ hit, score });
   }
   if (!scored.length && failure) throw failure;
@@ -326,11 +349,11 @@ export async function searchAtbCatalog(query: string, limit = 5): Promise<AtbCat
 export async function lookupAtbVariants(query: string, limit = 8): Promise<AtbCatalogHit[]> {
   if (exclusiveStoreForName(query) === 'silpo') return [];
 
-  const queries = expandSearchQueries(query);
+  const queries = expandSearchQueries(query, 'atb');
   const pooled: AtbCatalogHit[] = [];
   const seenRaw = new Set<string>();
   let failure: unknown = null;
-  for (const sq of queries.slice(0, 3)) {
+  for (const sq of queries.slice(0, 4)) {
     let batch: AtbCatalogHit[];
     try {
       batch = await searchAtbCatalog(sq, Math.max(limit * 3, 16));
@@ -351,23 +374,24 @@ export async function lookupAtbVariants(query: string, limit = 8): Promise<AtbCa
     if (acceptable >= Math.min(limit, 3)) break;
   }
 
-  const scored: { hit: AtbCatalogHit; score: number }[] = [];
-  for (const hit of pooled) {
-    if (
-      !catalogHitAcceptable({
+  const pass = (ignoreBrand: boolean) => {
+    const out: { hit: AtbCatalogHit; score: number }[] = [];
+    for (const hit of pooled) {
+      const accepted = catalogHitAcceptable({
         queryName: query,
         hitName: hit.name,
         hitBrand: hit.brand,
         targetStore: 'atb',
-      })
-    ) {
-      continue;
+        ignoreBrand,
+      });
+      if (!accepted) continue;
+      out.push({ hit, score: scoreProductRelevance(query, hit.name, { hitBrand: hit.brand, ignoreBrand }).score });
     }
-    scored.push({
-      hit,
-      score: scoreProductRelevance(query, hit.name).score,
-    });
-  }
+    return out;
+  };
+  // Той самий бренд; якщо АТБ його не продає — замінники іншого бренду
+  const strict = pass(false);
+  const scored = strict.length ? strict : pass(true);
   if (!scored.length && failure) throw failure;
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((x) => x.hit);

@@ -33,11 +33,11 @@ const version = (raw: DatabaseSync) =>
 test('fresh install reaches the latest version with item_flags and an empty cache', async () => {
   const { db, raw } = openDb();
   await migrate(db, true);
-  assert.equal(version(raw), 3);
+  assert.equal(version(raw), 4);
   assert.deepEqual(raw.prepare('SELECT * FROM item_flags').all(), []);
   // Idempotent: running again is a no-op.
   await migrate(db, true);
-  assert.equal(version(raw), 3);
+  assert.equal(version(raw), 4);
 });
 
 test('database from the local-apk branch build keeps its flags (re-keyed) and drops its cache', async () => {
@@ -62,7 +62,7 @@ test('database from the local-apk branch build keeps its flags (re-keyed) and dr
     INSERT INTO often_buy_cache VALUES ('молоко', 'silpo', '[{"name":"x"}]', 0, '2026-12-20');
   `);
   await migrate(db, true);
-  assert.equal(version(raw), 3);
+  assert.equal(version(raw), 4);
   const flags = raw
     .prepare('SELECT norm_name, starred_at, bookmarked_at, hidden_from_often_at FROM item_flags ORDER BY norm_name')
     .all();
@@ -81,6 +81,18 @@ test('database from our previous build (v2) upgrades without touching data', asy
   raw.exec(`INSERT INTO item_stats (norm_name, display_name) VALUES ('сир', 'Сир')`);
   raw.exec('PRAGMA user_version = 2');
   await migrate(db, true);
-  assert.equal(version(raw), 3);
+  assert.equal(version(raw), 4);
+  assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
+});
+
+test('v3 → v4 drops the catalog cache (matching rework) and keeps user data', async () => {
+  const { db, raw } = openDb();
+  await migrate(db, true);
+  raw.exec(`INSERT INTO item_stats (norm_name, display_name) VALUES ('сир', 'Сир')`);
+  raw.exec(`INSERT INTO often_buy_cache VALUES ('сир', 'atb', '[]', 1, '2026-12-22')`);
+  raw.exec('PRAGMA user_version = 3');
+  await migrate(db, true);
+  assert.equal(version(raw), 4);
+  assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM often_buy_cache').get() as { n: number }).n, 0);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
 });

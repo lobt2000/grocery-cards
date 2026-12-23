@@ -9,7 +9,7 @@ import {
   type CacheMap,
 } from '../../db/oftenBuyCache';
 import { getProductLinks } from '../../db/productLinks';
-import { lookupSilpoVariantsBatch } from '../../silpo/catalog';
+import { lookupSilpoVariantsBatch, silpoLookupKey } from '../../silpo/catalog';
 import { lookupQueryForStore } from '../../util/storeBrands';
 import { buildLinkIndex, type LinkIndex } from './links';
 import { rankHits } from './rank';
@@ -99,8 +99,10 @@ export async function probeCatalogs(
   const silpo = async () => {
     const need = stale('silpo');
     if (!need.length) return;
-    const byQuery = await lookupSilpoVariantsBatch(need.map((i) => query('silpo', i)), LIMIT);
-    for (const item of need) keep('silpo', item, byQuery.get(query('silpo', item).trim()));
+    // Штрихкод з чека АТБ = той самий товар у Сільпо
+    const lookups = need.map((i) => ({ query: query('silpo', i), barcode: i.product_key }));
+    const byKey = await lookupSilpoVariantsBatch(lookups, LIMIT);
+    need.forEach((item, i) => keep('silpo', item, byKey.get(silpoLookupKey(lookups[i]))));
   };
   const atb = () =>
     forEachWithLimit(stale('atb'), 3, async (item) => {

@@ -1,7 +1,7 @@
 import './stubExpo';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseProductName } from '../../src/util/productName';
+import { brandKey, parseProductName } from '../../src/util/productName';
 import { scoreProductRelevance } from '../../src/util/productRelevance';
 
 const MUST_MATCH: [string, string][] = [
@@ -96,7 +96,7 @@ test('parse: percent, volume, weight, count', () => {
 test('parse: brand, flags, abbreviations', () => {
   const p = parseProductName('Молоко ж.2,6 пастер. безлактозне Яготинське');
   assert.equal(p.fatPct, 2.6);
-  assert.equal(p.brand, 'яготинське');
+  assert.equal(p.brand, brandKey('Яготинське'));
   assert.equal(p.flags.lactoseFree, true);
   assert.ok(p.tokens.includes('пастеризоване'));
   assert.equal(parseProductName('Філе куряче с/м').flags.frozen, true);

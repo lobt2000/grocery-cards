@@ -1,7 +1,8 @@
 /** Ранжування варіантів каталогу для одного товару (сумісність уже перевірив каталог). */
-import { isPlausibleShelfPriceCents } from '../../util/match';
+import { rememberBrand } from '../../util/brandLexicon';
+import { isPlausibleShelfPriceCents, productKeyMatches } from '../../util/match';
 import { parseProductName, type ProductName } from '../../util/productName';
-import { rankCompatible } from '../../util/productRelevance';
+import { isBrandSubstitute, rankCompatible } from '../../util/productRelevance';
 import { buildIdf } from '../../util/similarity';
 import { lookupQueryForStore } from '../../util/storeBrands';
 import { externalKeyOf, type LinkIndex } from './links';
@@ -18,13 +19,15 @@ const sizeOf = (p: ProductName) => p.volumeMl ?? p.weightG;
 function packDistance(query: ProductName, hit: CatalogHit): number {
   const want = sizeOf(query);
   if (!want || hit.byWeight) return 0;
-  const got = sizeOf(parseProductName(hit.name));
+  const got = sizeOf(parseProductName(hit.name, hit.brand));
   return got ? Math.abs(got - want) / want : 0.2;
 }
 
 /** Відкидає відхилені й неправдоподібні за ціною, позначає підтверджені, сортує за схожістю. */
 export function rankHits(item: MatchItem, hits: readonly CatalogHit[], links: LinkIndex): CatalogHit[] {
-  const idf = buildIdf(hits.map((h) => parseProductName(h.name).stems));
+  // Кешовані хіти теж наповнюють словник брендів (після перезапуску застосунку)
+  for (const h of hits) rememberBrand(h.brand);
+  const idf = buildIdf(hits.map((h) => parseProductName(h.name, h.brand).stems));
   const out: CatalogHit[] = [];
   const distance = new Map<CatalogHit, number>();
   for (const h of hits) {
@@ -36,14 +39,19 @@ export function rankHits(item: MatchItem, hits: readonly CatalogHit[], links: Li
     const verdict = links(item.norm_name, h.store, h.productKeys, h.name);
     if (verdict === 'rejected') continue;
     const confirmed = verdict === 'confirmed';
-    const { query, substitute } = lookupQueryForStore(item.display_name, h.store);
+    const { query, substitute: privateLabel } = lookupQueryForStore(item.display_name, h.store);
     const q = parseProductName(query);
+    const hp = parseProductName(h.name, h.brand);
+    // Бренду з чека в цій мережі немає — каталог віддав інший бренд
+    // Той самий штрихкод / код товару — точний збіг, назва вже не важлива
+    const byKey = productKeyMatches(item, h.productKeys, h.store);
+    const substitute = !byKey && (privateLabel || (!confirmed && isBrandSubstitute(q, hp)));
     const ranked: CatalogHit = {
       ...h,
       externalKey: externalKeyOf(h.productKeys, h.name),
       confirmed,
       substitute,
-      confidence: confirmed ? 1 : rankCompatible(q, parseProductName(h.name), idf) / 100,
+      confidence: confirmed || byKey ? 1 : rankCompatible(q, hp, idf) / 100,
     };
     if (substitute) distance.set(ranked, packDistance(q, ranked));
     out.push(ranked);
