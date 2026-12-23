@@ -8,6 +8,8 @@ import { runSaleNotifyCycle } from '../notifications/runner';
 import { CARD_SOURCE_MANUAL, secrets } from '../storage/secrets';
 import { fetchAndStoreSilpoLoyaltyCard } from '../silpo/mcpClient';
 import { syncAllReceipts } from '../sync/receipts';
+import { likelyFirstStore } from '../home/likelyStore';
+import { loadRecentReceiptTimes } from '../home/loadReceiptTimes';
 import { staleCodeLine } from '../util/savedAt';
 import { singleFlight } from '../util/singleFlight';
 import type { TillStore } from '../util/tillSymbol';
@@ -56,6 +58,8 @@ export function useHomeCards() {
   const [codeBusy, setCodeBusy] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
   /** Last refresh attempt failed while logged in: the saved code is shown (offline at the till). */
   const [codeStale, setCodeStale] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
+  /** Card shown on top: the store you're more likely to be in right now. */
+  const [firstStore, setFirstStore] = useState<TillStore>('silpo');
   const [updatedAt, setUpdatedAt] = useState<Record<TillStore, number | null>>({ silpo: null, atb: null });
 
   const load = useCallback(async () => {
@@ -67,6 +71,8 @@ export function useHomeCards() {
       silpo: await secrets.getSilpoCardUpdatedAt(),
       atb: await secrets.getAtbCardUpdatedAt(),
     });
+    // Best-effort: no receipts or a DB error keeps the default order.
+    setFirstStore(likelyFirstStore(await loadRecentReceiptTimes().catch(() => []), new Date()));
   }, []);
 
   /** Refresh one store's code with a spinner; errors keep the cached code. */
@@ -187,6 +193,7 @@ export function useHomeCards() {
     atbStatus,
     atbEmpty,
     silpoEmpty: t.home.silpoEmpty,
+    firstStore,
     staleLine: (store: TillStore) =>
       codeStale[store] && (store === 'silpo' ? silpo : atb) ? staleCodeLine(updatedAt[store], new Date()) : null,
   };

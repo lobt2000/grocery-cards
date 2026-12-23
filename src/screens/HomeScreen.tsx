@@ -25,6 +25,7 @@ export function HomeScreen() {
     atbEmpty,
     silpoEmpty,
     staleLine,
+    firstStore,
   } = useHomeCards();
 
   return (
@@ -36,35 +37,42 @@ export function HomeScreen() {
       <Text style={styles.title}>{t.brand}</Text>
       <Text style={styles.sub}>{t.home.subtitle}</Text>
 
-      <LoyaltyCode
-        storeLabel={t.stores.silpo}
-        accent={colors.silpo}
-        store="silpo"
-        payload={silpo}
-        canRefresh={silpoLoggedIn}
-        refreshing={codeBusy.silpo}
-        onRefresh={() => void refreshCode('silpo')}
-        statusLine={silpoStatus}
-        warnLine={staleLine('silpo')}
-        emptyHint={silpoEmpty}
-        onPress={() => silpo && openFullscreen('silpo', silpo)}
-        onSetupPress={() => router.push('/silpo-setup')}
-      />
-
-      <LoyaltyCode
-        storeLabel={t.stores.atb}
-        accent={colors.atb}
-        store="atb"
-        payload={atb}
-        canRefresh={atbLoggedIn}
-        refreshing={codeBusy.atb}
-        onRefresh={() => void refreshCode('atb')}
-        statusLine={atbStatus}
-        warnLine={staleLine('atb')}
-        emptyHint={atbEmpty}
-        onPress={() => atb && openFullscreen('atb', atb)}
-        onSetupPress={() => router.push('/atb-setup')}
-      />
+      {/* The card you're more likely to need right now goes on top. */}
+      {(firstStore === 'atb' ? (['atb', 'silpo'] as const) : (['silpo', 'atb'] as const)).map((store) =>
+        store === 'silpo' ? (
+          <LoyaltyCode
+            key="silpo"
+            storeLabel={t.stores.silpo}
+            accent={colors.silpo}
+            store="silpo"
+            payload={silpo}
+            canRefresh={silpoLoggedIn}
+            refreshing={codeBusy.silpo}
+            onRefresh={() => void refreshCode('silpo')}
+            statusLine={silpoStatus}
+            warnLine={staleLine('silpo')}
+            emptyHint={silpoEmpty}
+            onPress={() => silpo && openFullscreen('silpo', silpo)}
+            onSetupPress={() => router.push('/silpo-setup')}
+          />
+        ) : (
+          <LoyaltyCode
+            key="atb"
+            storeLabel={t.stores.atb}
+            accent={colors.atb}
+            store="atb"
+            payload={atb}
+            canRefresh={atbLoggedIn}
+            refreshing={codeBusy.atb}
+            onRefresh={() => void refreshCode('atb')}
+            statusLine={atbStatus}
+            warnLine={staleLine('atb')}
+            emptyHint={atbEmpty}
+            onPress={() => atb && openFullscreen('atb', atb)}
+            onSetupPress={() => router.push('/atb-setup')}
+          />
+        ),
+      )}
 
       <View style={styles.row}>
         <Text style={styles.link} onPress={() => router.push('/silpo-setup')}>
