@@ -55,3 +55,11 @@ export function barRuns(bits: string): [number, number][] {
   }
   return runs;
 }
+
+/** Longer values give sub-pixel bars at card size — a QR scans better. */
+export const MAX_BARCODE_CHARS = 20;
+
+/** Whether `value` makes a scannable 1D barcode (else show a QR instead). */
+export function isBarcodeFriendly(value: string): boolean {
+  return value.trim().length <= MAX_BARCODE_CHARS && encodeBarcode(value) != null;
+}

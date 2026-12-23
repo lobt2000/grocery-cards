@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import QRCode from 'react-native-qrcode-svg';
 import { clearAtbAuth, getAtbBearer, requestAtbOtp, verifyAtbOtp } from '../atb/auth';
 import { fetchAndStoreAtbLoyaltyCode } from '../atb/profile';
 import { syncAtbReceipts } from '../atb/receipts';
@@ -9,6 +8,7 @@ import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { afterStoreSync } from '../sync/receipts';
+import { TillCode } from '../components/TillCode';
 import { t } from '../i18n/uk';
 import { normalizeCardPayload, secrets } from '../storage/secrets';
 import { colors, radius, spacing, textStyles } from '../theme';
@@ -146,7 +146,7 @@ export function AtbSetupScreen() {
       {savedQr ? (
         <View style={styles.qrBox}>
           <Text style={styles.qrLabel}>{t.atbSetup.yourQr}</Text>
-          <QRCode value={savedQr} size={180} backgroundColor="#fff" color="#111" />
+          <TillCode store="atb" value={savedQr} size={180} />
           <Text style={styles.hint} numberOfLines={2}>
             {savedQr.length > 36 ? `${savedQr.slice(0, 18)}…${savedQr.slice(-12)}` : savedQr}
           </Text>

@@ -1,31 +1,48 @@
 import { useCallback, useState } from 'react';
+import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { getAtbBearer } from '../atb/auth';
 import { fetchAtbLoyaltyCodeWithFreshness } from '../atb/profile';
 import { t } from '../i18n/uk';
 import { runSaleNotifyCycle } from '../notifications/runner';
-import { secrets } from '../storage/secrets';
+import { CARD_SOURCE_MANUAL, secrets } from '../storage/secrets';
 import { fetchAndStoreSilpoLoyaltyCard } from '../silpo/mcpClient';
 import { syncAllReceipts } from '../sync/receipts';
+import { singleFlight } from '../util/singleFlight';
+import type { TillStore } from '../util/tillSymbol';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/**
- * Codes saved before the stricter card picker have no source tag and may be an internal id
- * (personId/memberId). Re-fetch once per app session when logged in.
- */
-let legacyCardChecked = false;
-async function upgradeLegacySilpoCard(): Promise<boolean> {
-  if (legacyCardChecked) return false;
-  legacyCardChecked = true;
-  if ((await secrets.getSilpoCardSource()) != null) return false;
-  if (!(await secrets.getSilpoAccessToken())) return false;
-  try {
-    await fetchAndStoreSilpoLoyaltyCard();
-    return true;
-  } catch {
-    return false; // keep what we have (may be a manual entry from before tagging)
+/** Auto-refresh intervals: ATB's wallet code may rotate; a Silpo card number does not. */
+const AUTO_REFRESH_MS: Record<TillStore, number> = { atb: 60_000, silpo: 6 * 60 * 60_000 };
+/** Module-level so remounting Home doesn't re-trigger fetches. */
+const lastAutoAt: Record<TillStore, number> = { silpo: 0, atb: 0 };
+/** After a failed fetch, retry automatically this soon (not after the full interval). */
+const RETRY_AFTER_FAILURE_MS = 5 * 60_000;
+
+/** Fetch one store's code. Concurrent callers (focus, resume, ↻) share one request. */
+function fetchCode(store: TillStore, auto: boolean): Promise<boolean> {
+  return singleFlight(`till-code:${store}:${auto ? 'auto' : 'manual'}`, async () => {
+    if (store === 'silpo') {
+      if (!(await secrets.getSilpoAccessToken())) return false;
+      await fetchAndStoreSilpoLoyaltyCard({ keepManual: auto });
+      return true;
+    }
+    if (!(await getAtbBearer())) return false;
+    // A cached code is not an update — only report a fresh one.
+    return (await fetchAtbLoyaltyCodeWithFreshness()).fresh;
+  });
+}
+
+/** Whether a background refresh is due (never clobbers a manually entered Silpo code). */
+async function autoRefreshDue(store: TillStore, now: number): Promise<boolean> {
+  if (store === 'silpo') {
+    const source = await secrets.getSilpoCardSource();
+    if (source === CARD_SOURCE_MANUAL) return false;
+    // Untagged = saved by the old picker (may be an internal id): refresh right away.
+    if (source == null && (await secrets.getSilpoCardPayload())) return lastAutoAt.silpo === 0;
   }
+  return now - lastAutoAt[store] >= AUTO_REFRESH_MS[store];
 }
 
 export function useHomeCards() {
@@ -35,6 +52,7 @@ export function useHomeCards() {
   const [atbLoggedIn, setAtbLoggedIn] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [codeBusy, setCodeBusy] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
 
   const load = useCallback(async () => {
     setSilpo(await secrets.getSilpoCardPayload());
@@ -43,13 +61,46 @@ export function useHomeCards() {
     setAtbLoggedIn(Boolean(await getAtbBearer()));
   }, []);
 
+  /** Refresh one store's code with a spinner; errors keep the cached code. */
+  const refreshCode = useCallback(
+    async (store: TillStore, auto = false): Promise<boolean> => {
+      setCodeBusy((b) => ({ ...b, [store]: true }));
+      const started = Date.now();
+      lastAutoAt[store] = started; // stamped first so focus + resume don't double-fire
+      try {
+        return await fetchCode(store, auto);
+      } catch {
+        // Offline etc.: allow another automatic try soon instead of after the full interval.
+        lastAutoAt[store] = started - AUTO_REFRESH_MS[store] + RETRY_AFTER_FAILURE_MS;
+        return false;
+      } finally {
+        setCodeBusy((b) => ({ ...b, [store]: false }));
+        await load().catch(() => {});
+      }
+    },
+    [load],
+  );
+
+  const autoRefreshCodes = useCallback(async () => {
+    const now = Date.now();
+    const due = await Promise.all(
+      (['silpo', 'atb'] as const).map(async (s) => ((await autoRefreshDue(s, now)) ? s : null)),
+    );
+    await Promise.all(
+      due.filter((s): s is TillStore => s != null).map((s) => refreshCode(s, true)),
+    );
+  }, [refreshCode]);
+
   useFocusEffect(
     useCallback(() => {
       load()
-        .then(() => upgradeLegacySilpoCard())
-        .then((changed) => (changed ? load() : undefined))
+        .then(autoRefreshCodes)
         .catch((e) => setSyncMsg(errorText(e)));
-    }, [load]),
+      const sub = AppState.addEventListener('change', (state) => {
+        if (state === 'active') autoRefreshCodes().catch(() => {});
+      });
+      return () => sub.remove();
+    }, [load, autoRefreshCodes]),
   );
 
   const onRefresh = useCallback(async () => {
@@ -58,18 +109,14 @@ export function useHomeCards() {
     try {
       await load();
       const notes: string[] = [];
-      const atbLogged = Boolean(await getAtbBearer());
-
-      const qrJob = atbLogged
-        ? (async () => {
-            try {
-              // A cached code is not an update — only report a fresh one.
-              if ((await fetchAtbLoyaltyCodeWithFreshness()).fresh) notes.push(t.home.atbQrOk);
-            } catch {
-              // optional
-            }
-          })()
-        : Promise.resolve();
+      // A manually entered Silpo code is replaced only by the explicit ↻ button.
+      const silpoManual = (await secrets.getSilpoCardSource()) === CARD_SOURCE_MANUAL;
+      const qrJob = Promise.all([
+        silpoManual
+          ? Promise.resolve()
+          : refreshCode('silpo').then((ok) => ok && notes.push(t.home.silpoQrOk)),
+        refreshCode('atb').then((ok) => ok && notes.push(t.home.atbQrOk)),
+      ]);
 
       let synced = false;
       const syncJob = syncAllReceipts({ rebuildStats: true }).then(
@@ -92,7 +139,7 @@ export function useHomeCards() {
     } finally {
       setBusy(false);
     }
-  }, [load]);
+  }, [load, refreshCode]);
 
   const silpoStatus = silpoLoggedIn
     ? silpo
@@ -115,7 +162,9 @@ export function useHomeCards() {
     atbLoggedIn,
     syncMsg,
     busy,
+    codeBusy,
     onRefresh,
+    refreshCode,
     silpoStatus,
     atbStatus,
     atbEmpty,

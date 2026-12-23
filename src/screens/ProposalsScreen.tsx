@@ -5,36 +5,56 @@ import {
   Pressable,
   RefreshControl,
   Text,
+  TextInput,
   View,
   type ListRenderItem,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { AlternativesSheet, type PickerState } from '../components/proposals/AlternativesSheet';
 import {
-  buildOftenRows,
+  applyPicks,
   effectiveVerdict,
+  filterItems,
+  oftenSlot,
   visibleSales,
-  type OftenRow,
+  type Slot,
 } from '../components/proposals/logic';
+import { MineRow } from '../components/proposals/MineRow';
 import { NotifySettingsBox } from '../components/proposals/NotifySettingsBox';
-import { OftenFoot, OftenHead, OftenShopTitle, OftenVariant } from '../components/proposals/OftenRows';
+import { OftenCard } from '../components/proposals/OftenCard';
 import { SaleCard } from '../components/proposals/SaleCard';
 import { styles } from '../components/proposals/styles';
 import { Toast } from '../components/proposals/Toast';
 import { useProposals } from '../hooks/useProposals';
+import type { ItemStat } from '../db/frequency';
 import { t } from '../i18n/uk';
-import type { SaleMatch } from '../sync/saleMatches';
+import type { CatalogVariant, SaleMatch } from '../sync/saleMatches';
+import type { StoreId } from '../sync/saleMatches/types';
 import { colors } from '../theme';
 
-type Tab = 'sales' | 'often';
-type Row = OftenRow | { type: 'sale'; key: string; match: SaleMatch };
+const TABS = ['sales', 'often', 'mine'] as const;
+type Tab = (typeof TABS)[number];
+type Row =
+  | { type: 'sale'; key: string; match: SaleMatch }
+  | { type: 'often'; key: string; item: ItemStat; silpo: Slot; atb: Slot }
+  | { type: 'mine'; key: string; item: ItemStat; imageUrl: string | null };
+
+/** Пошук з'являється, коли список довгий. */
+const SEARCH_FROM = 10;
 
 const keyExtractor = (row: Row) => row.key;
 
 export function ProposalsScreen() {
   const {
     matches,
-    top,
+    often,
+    allItems,
     oftenPrices,
+    picks,
+    pickVariant,
+    onStar,
+    onBookmark,
+    onRemove,
     busy,
     pricingBusy,
     msg,
@@ -47,6 +67,8 @@ export function ProposalsScreen() {
     loadOftenPrices,
   } = useProposals();
   const [tab, setTab] = useState<Tab>('sales');
+  const [query, setQuery] = useState('');
+  const [picker, setPicker] = useState<PickerState | null>(null);
   const params = useLocalSearchParams<{ tab?: Tab }>();
 
   const selectTab = useCallback(
@@ -62,7 +84,7 @@ export function ProposalsScreen() {
   const [seenLink, setSeenLink] = useState<Tab | undefined>(undefined);
   if (linkedTab !== seenLink) {
     setSeenLink(linkedTab);
-    if (linkedTab === 'sales' || linkedTab === 'often') setTab(linkedTab);
+    if (linkedTab && TABS.includes(linkedTab)) setTab(linkedTab);
   }
   useEffect(() => {
     if (!linkedTab) return;
@@ -74,17 +96,67 @@ export function ProposalsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per link, not per match change
   }, [linkedTab, loadOftenPrices]);
 
-  const sales = useMemo(() => visibleSales(matches, overrides), [matches, overrides]);
-  const rows = useMemo<Row[]>(
-    () =>
-      tab === 'sales'
-        ? sales.map((match) => ({
-            type: 'sale',
-            key: `sale|${match.itemNorm ?? `${match.itemName}-${match.productKey ?? ''}`}`,
-            match,
-          }))
-        : buildOftenRows(top, oftenPrices, overrides),
-    [tab, sales, top, oftenPrices, overrides],
+  const visible = useMemo(() => visibleSales(matches, overrides), [matches, overrides]);
+  const sales = useMemo(
+    () => visible.map((m) => applyPicks(m, picks, overrides)),
+    [visible, picks, overrides],
+  );
+
+  const rows = useMemo<Row[]>(() => {
+    if (tab === 'sales') {
+      return sales.map((match) => ({
+        type: 'sale',
+        key: `sale|${match.itemNorm ?? `${match.itemName}-${match.productKey ?? ''}`}`,
+        match,
+      }));
+    }
+    if (tab === 'often') {
+      return often.map((item) => {
+        const price = oftenPrices.get(item.norm_name);
+        return {
+          type: 'often',
+          key: `often|${item.norm_name}`,
+          item,
+          silpo: oftenSlot(item.norm_name, price, 'silpo', picks, overrides),
+          atb: oftenSlot(item.norm_name, price, 'atb', picks, overrides),
+        };
+      });
+    }
+    return filterItems(allItems, query).map((item) => {
+      const price = oftenPrices.get(item.norm_name);
+      const image = [...(price?.silpoVariants ?? []), ...(price?.atbVariants ?? [])].find(
+        (v) => v.imageUrl,
+      );
+      return {
+        type: 'mine',
+        key: `mine|${item.norm_name}`,
+        item,
+        imageUrl: image?.imageUrl ?? null,
+      };
+    });
+  }, [tab, sales, often, allItems, query, oftenPrices, picks, overrides]);
+
+  const pickFromSale = useCallback((m: SaleMatch, store: StoreId) => {
+    if (!m.itemNorm) return;
+    setPicker({
+      itemNorm: m.itemNorm,
+      store,
+      alternatives: m[`${store}Alternatives`] ?? [],
+      selectedKey: m[`${store}ExternalKey`] ?? null,
+    });
+  }, []);
+
+  const pickFromOften = useCallback((itemNorm: string, store: StoreId, slot: Slot) => {
+    setPicker({ itemNorm, store, alternatives: slot.alternatives, selectedKey: slot.externalKey });
+  }, []);
+
+  const closePicker = useCallback(() => setPicker(null), []);
+  const selectVariant = useCallback(
+    (variant: CatalogVariant) => {
+      if (picker) pickVariant(picker.itemNorm, variant);
+      setPicker(null);
+    },
+    [picker, pickVariant],
   );
 
   const renderItem = useCallback<ListRenderItem<Row>>(
@@ -111,36 +183,55 @@ export function ProposalsScreen() {
               )}
               onCopied={setMsg}
               onVerdict={onVerdict}
+              onPick={pickFromSale}
             />
           );
         }
-        case 'head':
-          return <OftenHead item={row.item} onCopied={setMsg} />;
-        case 'shop':
+        case 'often':
           return (
-            <OftenShopTitle
-              store={row.store}
-              count={row.count}
-              itemName={row.itemName}
+            <OftenCard
+              item={row.item}
+              silpo={row.silpo}
+              atb={row.atb}
               pricingBusy={pricingBusy}
-            />
-          );
-        case 'variant':
-          return (
-            <OftenVariant
-              itemNorm={row.itemNorm}
-              variant={row.variant}
-              verdict={row.verdict}
+              onCopied={setMsg}
               onVerdict={onVerdict}
+              onPick={pickFromOften}
+              onBookmark={onBookmark}
+              onRemove={onRemove}
             />
           );
-        case 'foot':
-          return <OftenFoot />;
+        case 'mine':
+          return (
+            <MineRow item={row.item} imageUrl={row.imageUrl} onCopied={setMsg} onStar={onStar} />
+          );
       }
     },
-    [overrides, pricingBusy, setMsg, onVerdict],
+    [
+      overrides,
+      pricingBusy,
+      setMsg,
+      onVerdict,
+      pickFromSale,
+      pickFromOften,
+      onBookmark,
+      onRemove,
+      onStar,
+    ],
   );
 
+  const tabLabel: Record<Tab, string> = {
+    sales: t.proposals.tabSales(sales.length),
+    often: t.proposals.tabOften(often.length),
+    mine: t.proposals.tabMine(allItems.length),
+  };
+  const emptyText: Record<Tab, string> = {
+    sales: t.proposals.emptySales,
+    often: t.proposals.emptyOften,
+    mine: allItems.length ? t.proposals.nothingFound : t.proposals.emptyMine,
+  };
+
+  // Елемент, а не компонент: інакше поле пошуку губить фокус на кожній літері.
   const header = (
     <>
       <Text style={styles.title}>{t.proposals.title}</Text>
@@ -148,34 +239,53 @@ export function ProposalsScreen() {
       <NotifySettingsBox />
 
       <View style={styles.tabs}>
-        {(['sales', 'often'] as const).map((key) => (
+        {TABS.map((key) => (
           <Pressable
             key={key}
             style={[styles.tab, tab === key && styles.tabOn]}
             onPress={() => selectTab(key)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === key }}
           >
-            <Text style={[styles.tabText, tab === key && styles.tabTextOn]}>
-              {key === 'sales'
-                ? t.proposals.tabSales(sales.length)
-                : t.proposals.tabOften(top.length)}
-            </Text>
+            <Text style={[styles.tabText, tab === key && styles.tabTextOn]}>{tabLabel[key]}</Text>
           </Pressable>
         ))}
       </View>
 
-      <Pressable style={styles.reload} onPress={scanOffers} disabled={busy}>
-        {busy ? (
-          <ActivityIndicator color="#111" />
-        ) : (
-          <Text style={styles.reloadText}>{t.proposals.reload}</Text>
-        )}
-      </Pressable>
+      {tab === 'mine' ? (
+        <>
+          <Text style={styles.sub}>{t.proposals.mineHint}</Text>
+          {allItems.length > SEARCH_FROM ? (
+            <TextInput
+              style={styles.search}
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t.proposals.searchMine}
+              placeholderTextColor={colors.muted}
+              autoCorrect={false}
+              clearButtonMode="while-editing"
+              returnKeyType="search"
+            />
+          ) : null}
+        </>
+      ) : (
+        <Pressable style={styles.reload} onPress={scanOffers} disabled={busy}>
+          {busy ? (
+            <ActivityIndicator color="#111" />
+          ) : (
+            <Text style={styles.reloadText}>{t.proposals.reload}</Text>
+          )}
+        </Pressable>
+      )}
       {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-      {pricingBusy ? (
+      {pricingBusy && tab === 'often' ? (
         <View style={styles.pricingRow}>
           <ActivityIndicator color={colors.ok} />
           <Text style={styles.hint}>{t.proposals.pricing}</Text>
         </View>
+      ) : null}
+      {tab !== 'mine' && rows.length ? (
+        <Text style={styles.sub}>{t.proposals.variantsHint}</Text>
       ) : null}
     </>
   );
@@ -187,20 +297,18 @@ export function ProposalsScreen() {
         keyExtractor={keyExtractor}
         renderItem={renderItem}
         ListHeaderComponent={header}
-        ListEmptyComponent={
-          <Text style={styles.empty}>
-            {tab === 'sales' ? t.proposals.emptySales : t.proposals.emptyOften}
-          </Text>
-        }
+        ListEmptyComponent={<Text style={styles.empty}>{emptyText[tab]}</Text>}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl refreshing={busy} onRefresh={scanOffers} tintColor={colors.text} />
         }
+        keyboardShouldPersistTaps="handled"
         removeClippedSubviews
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={7}
       />
+      <AlternativesSheet picker={picker} onSelect={selectVariant} onClose={closePicker} />
       <Toast toast={toast} onHide={hideToast} />
     </View>
   );

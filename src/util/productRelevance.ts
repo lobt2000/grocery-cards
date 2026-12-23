@@ -26,8 +26,15 @@ const GENERIC = new Set(
     'український', 'домашній', 'класичний', 'традиційний', 'мінеральна', 'природна',
     'столова', 'газована', 'негазована', 'слабогазована', 'сильногазована', 'світле', 'фільтроване',
     'твердий', 'бройлер', 'без', 'газу', 'для', 'із', 'зі', 'та',
+    'швидкозаморожена', 'швидкозаморожене', 'заморожена', 'заморожене', 'фасований',
   ].map(stemUk),
 );
+
+/** Смак / рецепт із запиту мусить бути в хіті: гавайська суміш ≠ мексиканська. */
+const VARIANT_MARKERS = [
+  'гавайськ', 'мексикан', 'італійськ', 'іспанськ', 'тайськ', 'техас', 'мароккан', 'грецьк',
+  'американськ', 'spanish', 'italian', 'thai',
+];
 
 const FAT_TOLERANCE = 0.3;
 const SIZE_TOLERANCE = 0.15;
@@ -66,13 +73,18 @@ export function incompatibility(q: ProductName, h: ProductName): string | null {
   const b = h.flags;
   if (a.lactoseFree !== b.lactoseFree) return 'lactose-mismatch';
   if (a.nonAlcoholic !== b.nonAlcoholic) return 'alcohol-mismatch';
-  if (a.frozen !== b.frozen) return 'frozen-mismatch';
+  // Овочеві суміші заморожені завжди, чек це часто не пише
+  if (a.frozen !== b.frozen && q.type !== 'mix') return 'frozen-mismatch';
   if (b.processing.some((p) => !a.processing.includes(p))) return 'processing-mismatch';
   if (a.processing.some((p) => (p === 'smoked' || p.startsWith('dried')) && !b.processing.includes(p))) {
     return 'processing-mismatch';
   }
   if (a.carbonation && b.carbonation && a.carbonation !== b.carbonation) return 'carbonation-mismatch';
   if (b.flavored && !a.flavored) return 'flavored';
+
+  if (VARIANT_MARKERS.some((m) => q.stems.some((s) => s.startsWith(m)) && !h.norm.includes(m))) {
+    return 'variant-mismatch';
+  }
 
   if (q.brand && h.brand && q.brand !== h.brand) return 'brand-mismatch';
   if (q.brand && STRICT_BRANDS.has(q.brand) && h.brand !== q.brand) return 'brand-missing';
@@ -121,23 +133,36 @@ export function scoreProductRelevance(queryName: string, hitName: string): Relev
   return { ok: true, score: rankCompatible(q, h) };
 }
 
-/** Альтернативні пошукові рядки, щоб каталог частіше знаходив «правильний» товар. */
+const SEARCH_NOISE = /^(швидкоз|швидкозаморож|заморож|охолодж|фасован)/;
+
+/**
+ * Альтернативні пошукові рядки, щоб каталог частіше знаходив «правильний» товар.
+ * Каталоги беруть лише перші кілька, тому найкорисніші — спереду: повна назва, цільові варіанти,
+ * найвідмінніше слово («гавайська»), потім назва без фасовки й обробки.
+ */
 export function expandSearchQueries(query: string): string[] {
   const q = query.trim();
   const n = normalizeItemName(q);
   const out: string[] = [q];
   if (!n) return out;
+  const parsed = parseProductName(q);
 
   if (n === 'банан' || n.startsWith('банан ')) {
     out.push('банани', 'банан кг');
   }
   if (n.includes('філе') && n.includes('куряч')) {
-    out.push('філе куряче охолоджене', 'філе кур охолоджене', 'куряче філе свіже');
+    out.push('філе куряче охолоджене', 'куряче філе свіже');
   }
   // без типу газу — хай будуть усі три, фільтр на UI розведе
-  if (n.includes('моршин') && !parseProductName(q).flags.carbonation) {
+  if (n.includes('моршин') && !parsed.flags.carbonation) {
     out.push('Моршинська негазована', 'Моршинська слабогазована', 'Моршинська сильногазована');
   }
+
+  const words = parsed.tokens.filter((t) => !SEARCH_NOISE.test(t));
+  const last = words[words.length - 1];
+  // Повна назва ховає товар за випадковими збігами, а рідкісне слово знаходить його одразу
+  if (words.length >= 2 && last.length >= 5) out.push(last, `${words[0]} ${last}`);
+  out.push(words.join(' '));
 
   const seen = new Set<string>();
   return out.filter((x) => {

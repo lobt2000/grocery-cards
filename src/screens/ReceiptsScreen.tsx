@@ -34,15 +34,21 @@ const ReceiptCard = memo(function ReceiptCard({
 }) {
   const accent = row.store === 'silpo' ? colors.silpo : colors.atb;
   return (
-    <Pressable style={[styles.card, { borderLeftColor: accent }]} onPress={() => onToggle(row.id)}>
-      <View style={styles.rowTop}>
-        <Text style={[styles.shopBadge, { color: accent }]}>
-          {row.store === 'silpo' ? t.stores.silpo : t.stores.atb}
-        </Text>
-        <Text style={styles.total}>{formatMoneyUah(row.total_cents)}</Text>
-      </View>
-      <Text style={styles.date}>{formatDateUk(row.bought_at)}</Text>
-      <Text style={styles.meta}>{t.receipts.itemsMeta(row.item_count, open)}</Text>
+    <View style={[styles.card, { borderLeftColor: accent }]}>
+      <Pressable
+        onPress={() => onToggle(row.id)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+      >
+        <View style={styles.rowTop}>
+          <Text style={[styles.shopBadge, { color: accent }]}>
+            {row.store === 'silpo' ? t.stores.silpo : t.stores.atb}
+          </Text>
+          <Text style={styles.total}>{formatMoneyUah(row.total_cents)}</Text>
+        </View>
+        <Text style={styles.date}>{formatDateUk(row.bought_at)}</Text>
+        <Text style={styles.meta}>{t.receipts.itemsMeta(row.item_count, open)}</Text>
+      </Pressable>
       {open ? (
         !items ? (
           <ActivityIndicator color={colors.muted} />
@@ -58,7 +64,7 @@ const ReceiptCard = memo(function ReceiptCard({
           <Text style={styles.item}>{t.receipts.noItems}</Text>
         )
       ) : null}
-    </Pressable>
+    </View>
   );
 });
 
@@ -227,5 +233,5 @@ const styles = StyleSheet.create({
   date: { color: colors.text, fontWeight: '700', marginBottom: 2 },
   total: { color: colors.text, fontWeight: '700' },
   meta: { color: colors.muted, fontSize: 12, marginBottom: 6 },
-  item: { color: colors.text, fontSize: 13, lineHeight: 20 },
+  item: { color: colors.text, fontSize: 13, lineHeight: 20, marginTop: 2 },
 });

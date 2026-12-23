@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { probeAtbCatalog } from '../atb/catalog';
 import { countReceipts, getSyncState } from '../db/database';
 import { t } from '../i18n/uk';
 import { getDiagnostics } from '../sync/diagnostics';
@@ -22,6 +23,11 @@ export function StatusScreen() {
         const atbId = await secrets.getAtbIdToken();
         const silpoSync = await getSyncState('silpo');
         const atbSync = await getSyncState('atb');
+        // Network probe — never let it block or break the rest of the status page.
+        const atbCatalog = await probeAtbCatalog().catch((e: unknown) => ({
+          ok: false,
+          detail: e instanceof Error ? e.message : String(e),
+        }));
         const silpoCount = await countReceipts('silpo');
         const atbCount = await countReceipts('atb');
         if (!active) return;
@@ -37,6 +43,7 @@ export function StatusScreen() {
           t.status.atbReceipts(atbCount),
           t.status.atbLastOk(atbSync?.last_ok_at ?? '—'),
           t.status.atbLastErr(atbSync?.last_error ?? '—'),
+          t.status.atbCatalog(atbCatalog.ok, atbCatalog.detail),
         ]);
         const d = await getDiagnostics();
         if (!active) return;

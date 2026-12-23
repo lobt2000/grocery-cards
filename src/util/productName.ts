@@ -163,6 +163,8 @@ const TYPE_RULES: [string, RegExp][] = [
   ['sausage', /^(ковбас(а|и|ки)|сосис(ки|ок)|сардельк(и)?|кабанос(и)?)$/],
   ['bread', /^(хліб|батон|багет)$/],
   ['pasta', /^(макарон|спагет|вермішел|локшин)/],
+  ['paste', /^паст(а|и)$/],
+  ['starter', /^закваск/],
   ['buckwheat', /^(гречка|гречана)$/],
   ['rice', /^рис$/],
   ['sugar', /^цук(ор|ру)$/],
@@ -312,7 +314,9 @@ function parse(raw: string): ProductName {
   ) {
     type = 'cottage_cheese';
   } else if ((type === 'cheese' || type === 'curd_bar') && has(/(^| )плавлен/)) type = 'processed_cheese';
-  else if (type === 'fillet' && has(/(^| )(стегн|стегенц)/)) type = 'thigh_fillet';
+  else if (type === 'baby_food' && has(/(^| )(овоч|гриб|ягід|фрукт|горіх|гавайськ|мексиканськ)/)) {
+    type = 'mix';
+  } else if (type === 'fillet' && has(/(^| )(стегн|стегенц)/)) type = 'thigh_fillet';
   else if (type === 'breast') type = 'fillet';
 
   let brand: string | null = null;
@@ -341,7 +345,7 @@ function parse(raw: string): ProductName {
   const flags: ProductFlags = {
     lactoseFree: /безлактоз|без лактоз|lactose free/.test(joined),
     organic: /(^| )(органік|органічн|organic|біо( |$))/.test(joined),
-    frozen: /(^| )(заморож|с м( |$))/.test(flagText),
+    frozen: /(^| )((швидко)?заморож|швидкоз|с м( |$))/.test(flagText),
     nonAlcoholic: /безалкогол|(^| )б а( |$)/.test(flagText) || (type === 'beer' && (fatPct ?? 1) <= 0.5),
     processing: PROCESSING.filter(
       // «нарізка» хліба та «варена» ковбаса — норма, а не інший товар

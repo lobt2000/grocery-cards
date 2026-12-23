@@ -1,4 +1,9 @@
-import { isJunkItemName, listItemStats, rebuildItemStats } from '../../db/frequency';
+import {
+  isJunkItemName,
+  listItemStats,
+  listOftenBuyItems,
+  rebuildItemStats,
+} from '../../db/frequency';
 import { loadLinks, probeCatalogs } from './catalogProbe';
 import { buildSaleRow } from './merge';
 import { buildOfferIndex, matchOffers } from './offerMatch';
@@ -24,7 +29,8 @@ export async function buildSaleMatches(): Promise<{
 }> {
   const statsCount = await rebuildItemStats();
   const items = await listItemStats(100);
-  const links = await loadLinks(items);
+  const often = (await listOftenBuyItems(40)).filter((i) => !isJunkItemName(i.display_name));
+  const links = await loadLinks([...items, ...often]);
   const { offers, notes, failedStores } = await fetchOffers();
   const index = buildOfferIndex(offers);
 
@@ -32,28 +38,32 @@ export async function buildSaleMatches(): Promise<{
     .filter((item) => item.receipt_count >= 1 && !isJunkItemName(item.display_name))
     .map((item) => ({ item, offers: matchOffers(item, index, links) }));
 
-  // Catalog lookups: sale candidates + top often-buy (ATB search needs no auth).
+  // Catalog lookups: often-buy + sale candidates (no auth, cached between runs).
   const probe = new Map(
     [
       ...candidates.filter((c) => c.offers.silpo || c.offers.atb).slice(0, 12).map((c) => c.item),
-      ...items.slice(0, 40).filter((i) => !isJunkItemName(i.display_name)),
+      ...often,
     ].map((item) => [item.norm_name, item]),
   );
-  const catalog = await probeCatalogs([...probe.values()].slice(0, 40), links);
+  const catalog = await probeCatalogs([...probe.values()], links);
 
   const matchByNorm = new Map<string, SaleMatch>();
   for (const { item, offers: found } of candidates) {
-    const row = buildSaleRow(item, found, {
-      silpo: bestHit(catalog.silpo.get(item.norm_name) ?? []),
-      atb: bestHit(catalog.atb.get(item.norm_name) ?? []),
-    });
+    const silpo = catalog.silpo.get(item.norm_name) ?? [];
+    const atb = catalog.atb.get(item.norm_name) ?? [];
+    const row = buildSaleRow(
+      item,
+      found,
+      { silpo: bestHit(silpo, item.display_name), atb: bestHit(atb, item.display_name) },
+      { silpo, atb },
+    );
     if (row) matchByNorm.set(item.norm_name, row);
   }
   const matches = [...matchByNorm.values()].sort(
     (a, b) => b.score - a.score || b.receiptCount - a.receiptCount,
   );
 
-  const oftenBuyPrices = buildOftenBuyPriceRows(items.slice(0, 40), catalog, matchByNorm);
+  const oftenBuyPrices = buildOftenBuyPriceRows(often, catalog, matchByNorm);
 
   const idMatches = matches.filter((m) => m.matchBy === 'id').length;
   const oftenWithPrice = oftenBuyPrices.filter(

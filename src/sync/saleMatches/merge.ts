@@ -1,9 +1,10 @@
 /** Зведення акції та варіанта каталогу в один рядок «On sale». */
 import { normalizeItemName } from '../../db/frequency';
-import { hasSalePrice } from '../../util/match';
+import { hasSalePrice, isPlausibleShelfPriceCents } from '../../util/match';
 import { externalKeyOf } from './links';
 import type { Best } from './offerMatch';
 import { pickBestShop, quoteOf, type Quote } from './price';
+import { toAlternatives } from './rank';
 import type { CatalogHit, Offer, SaleMatch } from './types';
 
 type Side = {
@@ -17,6 +18,7 @@ type Side = {
   externalKey: string | null;
   confirmed: boolean;
   confidence: number | null;
+  substitute: boolean;
 };
 
 /** Ціна в порівняльній одиниці: вагове — ₴/кг. */
@@ -40,10 +42,18 @@ function sameProduct(offer: Offer, hit: CatalogHit): boolean {
   );
 }
 
-export function mergeSide(best: Best | null, hit: CatalogHit | undefined): Side {
+export function mergeSide(
+  best: Best | null,
+  hit: CatalogHit | undefined,
+  lastPriceCents?: number | null,
+): Side {
   const offer = best?.offer;
   const same = Boolean(offer && hit && sameProduct(offer, hit));
-  const own = offer ? comparable(offer) : null;
+  const raw = offer ? comparable(offer) : null;
+  const own =
+    raw && isPlausibleShelfPriceCents(raw.price, { lastPriceCents, byWeight: raw.perKg })
+      ? raw
+      : null;
   const offerOnSale = Boolean(offer?.onSale) || hasSalePrice(own?.price, own?.old);
 
   // Ціну іншого товару не підмішуємо: беремо або офер, або каталог цілком
@@ -62,14 +72,18 @@ export function mergeSide(best: Best | null, hit: CatalogHit | undefined): Side 
       externalKey: externalKeyOf(offer.productKeys, offer.title),
       confirmed: best.confirmed || Boolean(same && hit?.confirmed),
       confidence: best.confidence,
+      substitute: false,
     };
   }
 
   const listed = hit ? comparable(hit) : null;
   const onSale = Boolean(hit?.onSale) || hasSalePrice(listed?.price, listed?.old);
   const fromHit = hit && (onSale || !offer) ? hit : null;
+  const substitute = Boolean(hit?.substitute) && listed?.price != null;
   return {
-    title: fromHit ? (onSale ? fromHit.name : null) : (offer?.title ?? null),
+    // Замінник показуємо з назвою навіть без акції — інакше не видно, що це за товар
+    title: fromHit ? (onSale || substitute ? fromHit.name : null) : (offer?.title ?? null),
+    substitute,
     priceCents: listed?.price ?? null,
     oldPriceCents: listed?.old ?? null,
     onSale,
@@ -97,9 +111,10 @@ export function buildSaleRow(
   },
   offers: { silpo: Best | null; atb: Best | null },
   hits: { silpo?: CatalogHit; atb?: CatalogHit },
+  alternatives: { silpo?: CatalogHit[]; atb?: CatalogHit[] } = {},
 ): SaleMatch | null {
-  const silpo = mergeSide(offers.silpo, hits.silpo);
-  const atb = mergeSide(offers.atb, hits.atb);
+  const silpo = mergeSide(offers.silpo, hits.silpo, item.last_price_cents);
+  const atb = mergeSide(offers.atb, hits.atb, item.last_price_cents);
   // Title-only personal/ATB promo matches without sale evidence do not qualify
   if (!silpo.onSale && !atb.onSale) return null;
 
@@ -116,7 +131,9 @@ export function buildSaleRow(
     matchBy:
       offers.silpo?.by === 'id' || offers.atb?.by === 'id'
         ? 'id'
-        : offers.silpo || offers.atb
+        : silpo.substitute || atb.substitute
+          ? 'substitute'
+          : offers.silpo || offers.atb
           ? 'name'
           : 'catalog',
     silpoOffer: silpo.title,
@@ -139,5 +156,9 @@ export function buildSaleRow(
     atbConfirmed: atb.confirmed,
     silpoConfidence: silpo.confidence,
     atbConfidence: atb.confidence,
+    silpoSubstitute: silpo.substitute,
+    atbSubstitute: atb.substitute,
+    silpoAlternatives: toAlternatives(alternatives.silpo),
+    atbAlternatives: toAlternatives(alternatives.atb),
   };
 }

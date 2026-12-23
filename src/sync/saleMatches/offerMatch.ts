@@ -1,5 +1,5 @@
 /** Пари «часто купую» ↔ акція: інвертований індекс замість перебору всіх пар. */
-import { productKeyMatches } from '../../util/match';
+import { isPlausibleShelfPriceCents, productKeyMatches } from '../../util/match';
 import { parseProductName, type ProductName } from '../../util/productName';
 import { incompatibility, rankCompatible } from '../../util/productRelevance';
 import { buildIdf, type Idf } from '../../util/similarity';
@@ -78,7 +78,16 @@ export function matchOffers(
   const found: Record<StoreId, Candidate[]> = { silpo: [], atb: [] };
 
   for (const i of ids) {
-    const { offer, parsed: hit, quote } = index.entries[i];
+    const { offer, parsed: hit, quote: raw } = index.entries[i];
+    // Неправдоподібна ціна не бере участі в порівнянні (сама пара лишається)
+    const quote =
+      raw &&
+      isPlausibleShelfPriceCents(raw.cents, {
+        lastPriceCents: item.last_price_cents,
+        byWeight: raw.byWeight,
+      })
+        ? raw
+        : null;
     const verdict = links(item.norm_name, offer.store, offer.productKeys, offer.title);
     if (verdict === 'rejected') continue;
     const confirmed = verdict === 'confirmed';

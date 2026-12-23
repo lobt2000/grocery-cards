@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  buildOftenRows,
+  applyFlagAction,
+  applyPicks,
+  canChoose,
+  filterItems,
+  oftenSlot,
+  pickKey,
   createGeneration,
   effectiveVerdict,
   isMaybeMatch,
   saveLine,
   verdictKey,
   visibleSales,
+  type OftenItem,
   type Verdict,
 } from '../../src/components/proposals/logic';
 import type { CatalogVariant, OftenBuyPrice, SaleMatch } from '../../src/sync/saleMatches/types';
@@ -28,14 +34,6 @@ const match = (patch: Partial<SaleMatch> = {}) =>
 
 const variant = (externalKey: string, patch: Partial<CatalogVariant> = {}) =>
   ({ store: 'silpo', name: externalKey, externalKey, ...patch }) as CatalogVariant;
-
-const item = {
-  norm_name: 'молоко',
-  display_name: 'Молоко',
-  receipt_count: 2,
-  buy_count: 2,
-  last_price_cents: null,
-};
 
 const overridesOf = (...entries: [string, Verdict][]) => new Map(entries);
 
@@ -76,28 +74,107 @@ test('rejected side disappears; card without any sale is dropped', () => {
   assert.deepEqual(visibleSales(rows, overridesOf([atb, 'rejected'], [silpo, 'rejected'])), []);
 });
 
-test('often rows: flattened card, rejected variants hidden, keys unique', () => {
-  const prices = new Map([
-    [
-      'молоко',
-      {
-        silpoVariants: [variant('v1'), variant('v1'), variant('v2')],
-        atbVariants: [],
-      } as unknown as OftenBuyPrice,
-    ],
-  ]);
-  const all = buildOftenRows([item], prices, new Map());
-  assert.deepEqual(
-    all.map((r) => r.type),
-    ['head', 'shop', 'variant', 'variant', 'variant', 'shop', 'foot'],
-  );
-  assert.equal(new Set(all.map((r) => r.key)).size, all.length);
+const price = (patch: Partial<OftenBuyPrice>) =>
+  ({
+    normName: 'молоко',
+    silpoVariants: [],
+    atbVariants: [],
+    silpoPriceCents: null,
+    atbPriceCents: null,
+    ...patch,
+  }) as OftenBuyPrice;
 
-  const hidden = buildOftenRows(
-    [item],
-    prices,
-    overridesOf([verdictKey('молоко', 'silpo', 'v1'), 'rejected']),
+const two = [
+  variant('v1', { priceCents: 5000 }),
+  variant('v2', { priceCents: 3000, substitute: true }),
+];
+
+test('often slot: default follows the matcher price, pick overrides, rejection falls back', () => {
+  const p = price({ silpoVariants: two, silpoAlternatives: two, silpoPriceCents: 3000 });
+  const slot = oftenSlot('молоко', p, 'silpo', new Map(), new Map());
+  assert.equal(slot.externalKey, 'v2');
+  assert.equal(slot.substitute, true);
+  assert.equal(canChoose(slot.alternatives, true), true);
+
+  const picks = new Map([[pickKey('молоко', 'silpo'), two[0]]]);
+  assert.equal(oftenSlot('молоко', p, 'silpo', picks, new Map()).priceCents, 5000);
+
+  const rejected = overridesOf([verdictKey('молоко', 'silpo', 'v1'), 'rejected']);
+  const after = oftenSlot('молоко', p, 'silpo', picks, rejected);
+  assert.equal(after.externalKey, 'v2');
+  assert.equal(canChoose(after.alternatives, true), false);
+});
+
+test('often slot: all variants rejected shows nothing; bare offer price is kept', () => {
+  const p = price({ silpoVariants: [two[0]], silpoPriceCents: 5000 });
+  const rejected = overridesOf([verdictKey('молоко', 'silpo', 'v1'), 'rejected']);
+  assert.equal(oftenSlot('молоко', p, 'silpo', new Map(), rejected).priceCents, null);
+  assert.equal(
+    oftenSlot('молоко', price({ atbPriceCents: 900 }), 'atb', new Map(), new Map()).priceCents,
+    900,
   );
-  assert.equal(hidden.filter((r) => r.type === 'variant').length, 1);
-  assert.equal(hidden.find((r) => r.type === 'shop')?.count, 1);
+});
+
+test('picked variant updates the sale slot and savings; weighted uses price per kg', () => {
+  const row = match();
+  assert.equal(applyPicks(row, new Map(), new Map()), row);
+  const listed = match({ silpoAlternatives: two });
+  const noV1 = overridesOf([verdictKey('молоко', 'silpo', 'v1'), 'rejected']);
+  assert.equal(applyPicks(listed, new Map(), noV1).silpoAlternatives?.length, 1);
+
+  const weighted = variant('a2', {
+    store: 'atb',
+    byWeight: true,
+    priceCents: 200,
+    pricePerKgCents: 2000,
+    oldPricePerKgCents: 2500,
+  });
+  const out = applyPicks(row, new Map([[pickKey('молоко', 'atb'), weighted]]), new Map());
+  assert.equal(out.atbPriceCents, 2000);
+  assert.equal(out.atbUnitLabel, '₴/кг');
+  assert.equal(out.atbOnSale, true);
+  assert.equal(out.atbExternalKey, 'a2');
+  assert.equal(out.atbSubstitute, false);
+  assert.match(saveLine(out) ?? '', /30 ₴ у АТБ/);
+});
+
+const stat = (name: string, patch: Partial<OftenItem> = {}): OftenItem => ({
+  norm_name: name,
+  display_name: name,
+  receipt_count: 1,
+  buy_count: 1,
+  last_bought_at: null,
+  last_price_cents: null,
+  starred_at: null,
+  bookmarked_at: null,
+  hidden_from_often_at: null,
+  ...patch,
+});
+
+test('flag actions mirror the database toggles', () => {
+  const top = stat('a', { receipt_count: 9 });
+  const rare = stat('b', { hidden_from_often_at: 'x' });
+
+  const starred = applyFlagAction([top], [top, rare], 'b', 'star');
+  assert.deepEqual(starred.often.map((i) => i.norm_name), ['a', 'b']);
+  assert.equal(starred.all[1].hidden_from_often_at, null);
+
+  const marked = applyFlagAction(starred.often, starred.all, 'b', 'bookmark');
+  assert.deepEqual(marked.often.map((i) => i.norm_name), ['b', 'a']);
+
+  const unstarred = applyFlagAction(marked.often, marked.all, 'b', 'star');
+  assert.equal(unstarred.all[1].bookmarked_at, null);
+
+  const removed = applyFlagAction(marked.often, marked.all, 'b', 'remove');
+  assert.deepEqual(removed.often.map((i) => i.norm_name), ['a']);
+  assert.equal(removed.all[1].starred_at, null);
+  assert.ok(removed.all[1].hidden_from_often_at);
+});
+
+test('search matches every word, ignoring case and apostrophes', () => {
+  const items = [stat('молоко яготинське 2 5'), stat('мясо куряче')];
+  assert.equal(filterItems(items, ''), items);
+  assert.equal(filterItems(items, 'Ягот МОЛОКО').length, 1);
+  assert.equal(filterItems(items, "м'ясо")[0], items[1]);
+  assert.equal(filterItems(items, 'хліб').length, 0);
 });

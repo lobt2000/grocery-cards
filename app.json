@@ -14,7 +14,7 @@
     "android": {
       "package": "ua.personal.grocerycards",
       "adaptiveIcon": {
-        "backgroundColor": "#0F1410",
+        "backgroundColor": "#0B0F14",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

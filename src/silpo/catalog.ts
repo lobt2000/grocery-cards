@@ -1,7 +1,11 @@
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { isAuthError } from '../util/http';
 import { pickBestObjectArray } from '../util/jsonShape';
-import { collectProductKeys, extractPriceCents } from '../util/match';
+import {
+  collectProductKeys,
+  extractPriceCents,
+  isPlausibleShelfPriceCents,
+} from '../util/match';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
 import { catalogHitAcceptable, exclusiveStoreForName } from '../util/storeBrands';
 import {
@@ -137,6 +141,17 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
       price: o.displayPrice,
     });
   const basePriceCents = extractPriceCents({ price: o.price });
+  // specialPrices type "every" = «кожна N-та за 0.19»: умова акції, а не ціна на полиці
+  const special = Array.isArray(o.specialPrices) ? o.specialPrices[0] : null;
+  const specialType = (special as { type?: unknown } | null)?.type ?? null;
+  const promoCents = special ? extractPriceCents(special) : null;
+  const useSpecialPromo =
+    promoCents != null &&
+    priceCents != null &&
+    promoCents < priceCents &&
+    specialType !== 'every' &&
+    isPlausibleShelfPriceCents(promoCents, { lastPriceCents: priceCents });
+  const now = useSpecialPromo ? promoCents : priceCents;
   const old =
     extractPriceCents({
       price: o.oldPrice ?? o.fullPrice ?? o.regularPrice ?? o.strikePrice,
@@ -145,12 +160,7 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
       price: o.displayOldPrice,
     }) ??
     // Promo/card price won over `price` (same unit) → regular price is the strike-through.
-    (basePriceCents != null && priceCents != null && priceCents < basePriceCents
-      ? basePriceCents
-      : null);
-  const special = Array.isArray(o.specialPrices) ? o.specialPrices[0] : null;
-  const promoCents = special ? extractPriceCents(special) : null;
-  const now = promoCents ?? priceCents;
+    (basePriceCents != null && now != null && now < basePriceCents ? basePriceCents : null);
   const brandRaw =
     o.brandTitle ?? o.brand ?? o.brandName ?? o.trademark ?? o.producer ?? o.companyName;
   const brand =
@@ -175,8 +185,9 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     oldPriceCents: old,
     productKeys: collectProductKeys(row),
     onSale:
-      (promoCents != null && priceCents != null && promoCents < priceCents) ||
-      (old != null && now != null && now < old),
+      useSpecialPromo ||
+      (old != null && now != null && now < old) ||
+      (specialType === 'every' && promoCents != null && priceCents != null),
     title: name,
     imageUrl,
     byWeight: pack.byWeight,
@@ -243,6 +254,9 @@ async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<un
   return Array.isArray(data.items) ? data.items : [];
 }
 
+/** Stop expanding the search once this many acceptable hits are found. */
+const ENOUGH_HITS = 3;
+
 /** Основний шлях: вітринний REST без OAuth. */
 export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCatalogHit[]> {
   const q = query.trim();
@@ -251,16 +265,26 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
 
   const queries = expandSearchQueries(q);
   const fetchLimit = Math.max(limit * 3, 16);
-  const batches = await Promise.all(
-    queries.slice(0, 3).map(async (sq) => {
-      try {
-        return await fetchSilpoEcomRaw(sq, fetchLimit);
-      } catch {
-        return [] as unknown[];
-      }
-    }),
-  );
-  return filterHits(q, batches.flat(), limit);
+  let failure: unknown = null;
+  const fetchOne = async (sq: string) => {
+    try {
+      return await fetchSilpoEcomRaw(sq, fetchLimit);
+    } catch (e) {
+      failure = e;
+      return [] as unknown[];
+    }
+  };
+  // Progressive: the exact query usually suffices; broader variants (in parallel) only when it
+  // yields too few acceptable hits — keeps a cold refresh near 1 request per item, not 4.
+  const first = await fetchOne(queries[0] ?? q);
+  let hits = filterHits(q, first, limit);
+  if (hits.length < Math.min(limit, ENOUGH_HITS) && queries.length > 1) {
+    const rest = await Promise.all(queries.slice(1, 4).map(fetchOne));
+    hits = filterHits(q, [...first, ...rest.flat()], limit);
+  }
+  // Empty because a request failed is not a real miss — callers must not cache it.
+  if (!hits.length && failure) throw failure;
+  return hits;
 }
 
 /** In-store promotions via MCP (потрібен логін). */
@@ -281,6 +305,7 @@ export async function fetchSilpoPromotionProducts(limit = 80): Promise<SilpoCata
 /**
  * Batch через ecom API (паралельно, без логіну).
  * MCP більше не блокує «Часто купую».
+ * A query whose search failed is absent from the map (an empty list is a real miss).
  */
 export async function lookupSilpoVariantsBatch(
   queries: string[],
@@ -304,7 +329,7 @@ export async function lookupSilpoVariantsBatch(
       try {
         out.set(q, await searchSilpoEcom(q, limitPerQuery));
       } catch {
-        out.set(q, []);
+        // left out of the map
       }
     }
   });

@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
-import QRCode from 'react-native-qrcode-svg';
-import { Barcode } from '../components/Barcode';
+import { TillCode } from '../components/TillCode';
+import { isBarcodeFriendly } from '../util/barcode';
 import { router, useLocalSearchParams } from 'expo-router';
 import { t } from '../i18n/uk';
 import { colors, spacing } from '../theme';
@@ -14,7 +14,8 @@ export function FullscreenCodeScreen() {
   const accent = store === 'silpo' ? colors.silpo : colors.atb;
   const label = store === 'silpo' ? t.stores.silpo : t.stores.atb;
   const { width } = useWindowDimensions();
-  const showBarcode = store === 'silpo';
+  // Silpo: barcode + small QR fallback; if the value can't be a barcode, TillCode shows one QR.
+  const showBarcode = store === 'silpo' && isBarcodeFriendly(payload);
 
   useEffect(() => {
     // Window-level brightness: needs no permission (that's only for *system* brightness).
@@ -50,11 +51,12 @@ export function FullscreenCodeScreen() {
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
       {showBarcode ? (
         <View style={styles.barcode}>
-          <Barcode value={payload} width={Math.min(width - 32, 420)} height={140} />
+          <TillCode store={store} value={payload} size={Math.min(width - 32, 420)} />
         </View>
       ) : null}
       <View style={styles.qr}>
-        <QRCode value={payload} size={showBarcode ? 180 : 280} backgroundColor="#fff" color="#111" />
+        {/* Silpo: small QR fallback under the barcode; ATB: its Data Matrix, large. */}
+        <TillCode store={store} value={payload} size={showBarcode ? 180 : 280} format={showBarcode ? 'qr' : undefined} />
       </View>
       {showBarcode ? null : <Text style={styles.payload}>{payload}</Text>}
       <Text style={styles.hint}>

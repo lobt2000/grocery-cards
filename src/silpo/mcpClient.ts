@@ -1,6 +1,6 @@
-import { CARD_SOURCE_API, secrets } from '../storage/secrets';
+import { CARD_SOURCE_API, CARD_SOURCE_MANUAL, secrets } from '../storage/secrets';
 import { pickCardPayload } from './cardPicker';
-import { setSyncState, upsertReceipts, type ReceiptInput } from '../db/database';
+import { getSyncState, setSyncState, upsertReceipts, type ReceiptInput } from '../db/database';
 import { appendDiagnostic } from '../sync/diagnostics';
 import { createAttemptTracker, isAuthError } from '../util/http';
 import { pickBestObjectArray, pickBestOrderArray, summarizeShape } from '../util/jsonShape';
@@ -23,7 +23,10 @@ function redactShape(obj: unknown, depth = 0): unknown {
   return typeof obj;
 }
 
-export async function fetchAndStoreSilpoLoyaltyCard(): Promise<string> {
+export async function fetchAndStoreSilpoLoyaltyCard(opts?: {
+  /** Background refresh: keep a code the user entered by hand (even one saved mid-fetch). */
+  keepManual?: boolean;
+}): Promise<string> {
   const data = await mcpCall('silpo_get_loyalty_info');
   const picked = pickCardPayload(data);
   await appendDiagnostic({
@@ -41,6 +44,9 @@ export async function fetchAndStoreSilpoLoyaltyCard(): Promise<string> {
         data && typeof data === 'object' ? Object.keys(data as object).join(', ') : typeof data
       }`,
     );
+  }
+  if (opts?.keepManual && (await secrets.getSilpoCardSource()) === CARD_SOURCE_MANUAL) {
+    return (await secrets.getSilpoCardPayload()) ?? picked.value;
   }
   await secrets.setSilpoCardPayload(picked.value);
   await secrets.setSilpoCardSource(CARD_SOURCE_API);
@@ -153,8 +159,28 @@ async function ingestOrders(
   return { inserted, candidates: orders.length, unmapped, dup };
 }
 
-const SILPO_OFFLINE_PAGE = 20;
-const SILPO_OFFLINE_MAX_PAGES = 3;
+/**
+ * MCP `silpo_get_my_offline_orders` returns at most 10 per call. Paging by 20 (as before) skipped
+ * every other 10 receipts, so older installs have gaps → one full backfill, then incremental.
+ */
+const SILPO_OFFLINE_PAGE = 10;
+/** ~500 receipts ≈ 6+ months of history. */
+const SILPO_OFFLINE_MAX_PAGES = 50;
+/** Incremental: stop after this many consecutive pages with only known receipts. */
+const SILPO_KNOWN_PAGES_STOP = 2;
+/** `sync_state.cursor` value once the full history has been walked with the correct page size. */
+const SILPO_BACKFILL_DONE = 'backfill:v2';
+
+function newestBoughtAt(orders: unknown[]): string | null {
+  let best: string | null = null;
+  for (const order of orders) {
+    if (!order || typeof order !== 'object') continue;
+    const o = order as Record<string, unknown>;
+    const created = o.createdAt ?? o.created ?? o.boughtAt ?? o.date ?? o.orderDate;
+    if (created != null && (best == null || String(created) > best)) best = String(created);
+  }
+  return best;
+}
 
 export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note?: string }> {
   try {
@@ -165,7 +191,10 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
     const attempts = createAttemptTracker();
 
     try {
-      const online = await mcpCall('silpo_get_my_online_orders', { limit: 20, offset: 0 });
+      const online = await mcpCall('silpo_get_my_online_orders', {
+        limit: SILPO_OFFLINE_PAGE,
+        offset: 0,
+      });
       const r = await ingestOrders(online, 'online_orders');
       attempts.ok();
       inserted += r.inserted;
@@ -177,37 +206,65 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
       notes.push(attempts.fail('online', e));
     }
 
+    let newest: string | null = null;
+    let backfilled = false;
+    let offlineFailed = false;
+    const backfill = (await getSyncState('silpo'))?.cursor !== SILPO_BACKFILL_DONE;
     try {
-      const ctx = await resolveSilpoContext(mcpCall);
-      notes.push(`ctx ${ctx.deliveryType}@${ctx.branchId.slice(0, 8)}`);
+      let ctx = await resolveSilpoContext(mcpCall);
+      const fetchPage = async (offset: number) => {
+        const args = { limit: SILPO_OFFLINE_PAGE, offset };
+        try {
+          return await mcpCall('silpo_get_my_offline_orders', { ...ctx, ...args });
+        } catch (e) {
+          if (isAuthError(e) || offset > 0) throw e;
+          // A cached cart timeslot may have expired: resolve a fresh context once and retry.
+          clearSilpoContextCache();
+          ctx = await resolveSilpoContext(mcpCall);
+          return mcpCall('silpo_get_my_offline_orders', { ...ctx, ...args });
+        }
+      };
+      notes.push(`ctx ${ctx.deliveryType}@${ctx.branchId.slice(0, 8)}${backfill ? ' backfill' : ''}`);
 
+      let knownPages = 0;
       for (let page = 0; page < SILPO_OFFLINE_MAX_PAGES; page += 1) {
         const offset = page * SILPO_OFFLINE_PAGE;
-        const offline = await mcpCall('silpo_get_my_offline_orders', {
-          ...ctx,
-          limit: SILPO_OFFLINE_PAGE,
-          offset,
+        const offline = await fetchPage(offset);
+        const r = await ingestOrders(offline, `offline_offset_${offset}`, {
+          quiet: page > 0 && page % 5 !== 0,
         });
-        const r = await ingestOrders(offline, `offline_offset_${offset}`, { quiet: page > 0 });
         attempts.ok();
         inserted += r.inserted;
         unmapped += r.unmapped;
         dup += r.dup;
+        const seen = newestBoughtAt(extractOrders(offline));
+        if (seen && (newest == null || seen > newest)) newest = seen;
         notes.push(`off@${offset} +${r.inserted}/${r.candidates}`);
-        if (r.candidates === 0) break;
-        // Already-synced page — stop paging (incremental sync)
-        if (r.inserted === 0 && r.dup > 0 && r.unmapped === 0) break;
+        // End of history: empty or short page.
+        if (r.candidates < SILPO_OFFLINE_PAGE) {
+          backfilled = true;
+          break;
+        }
         const metaTotal =
           offline && typeof offline === 'object'
             ? Number((offline as { meta?: { total?: number } }).meta?.total)
             : NaN;
-        if (Number.isFinite(metaTotal) && offset + SILPO_OFFLINE_PAGE >= metaTotal) break;
+        if (Number.isFinite(metaTotal) && offset + SILPO_OFFLINE_PAGE >= metaTotal) {
+          backfilled = true;
+          break;
+        }
+        // Incremental sync: consecutive pages of already-synced receipts → done.
+        knownPages = r.inserted === 0 && r.unmapped === 0 && r.dup > 0 ? knownPages + 1 : 0;
+        if (!backfill && knownPages >= SILPO_KNOWN_PAGES_STOP) break;
+        if (page === SILPO_OFFLINE_MAX_PAGES - 1) backfilled = true; // walked the cap
       }
     } catch (e) {
+      offlineFailed = true;
       clearSilpoContextCache();
       if (isAuthError(e)) throw e;
       notes.push(attempts.fail('offline', e));
     }
+    if (newest) notes.push(`newest ${newest.slice(0, 10)}`);
 
     attempts.assertAnySucceeded();
 
@@ -216,8 +273,10 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
       lastError:
         inserted === 0 && unmapped > 0
           ? notes.join(' | ')
-          : `ok; inserted=${inserted} unmapped=${unmapped} dup=${dup}`,
-      cursor: '0',
+          : `ok; inserted=${inserted} unmapped=${unmapped} dup=${dup}${newest ? `; newest=${newest.slice(0, 10)}` : ''}`,
+      // Unfinished walk (interrupted backfill, or a failed page mid-incremental): the next sync
+      // walks the full history again, so no receipts are left behind a gap.
+      cursor: (backfill && !backfilled) || offlineFailed ? '0' : SILPO_BACKFILL_DONE,
     });
 
     return { inserted, note: notes.join(' · ') };

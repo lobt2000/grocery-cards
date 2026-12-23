@@ -13,9 +13,13 @@ export function HomeScreen() {
   const {
     silpo,
     atb,
+    silpoLoggedIn,
+    atbLoggedIn,
     syncMsg,
     busy,
+    codeBusy,
     onRefresh,
+    refreshCode,
     silpoStatus,
     atbStatus,
     atbEmpty,
@@ -34,8 +38,11 @@ export function HomeScreen() {
       <LoyaltyCode
         storeLabel={t.stores.silpo}
         accent={colors.silpo}
+        store="silpo"
         payload={silpo}
-        codeKind="barcode"
+        canRefresh={silpoLoggedIn}
+        refreshing={codeBusy.silpo}
+        onRefresh={() => void refreshCode('silpo')}
         statusLine={silpoStatus}
         emptyHint={silpoEmpty}
         onPress={() => silpo && openFullscreen('silpo', silpo)}
@@ -45,7 +52,11 @@ export function HomeScreen() {
       <LoyaltyCode
         storeLabel={t.stores.atb}
         accent={colors.atb}
+        store="atb"
         payload={atb}
+        canRefresh={atbLoggedIn}
+        refreshing={codeBusy.atb}
+        onRefresh={() => void refreshCode('atb')}
         statusLine={atbStatus}
         emptyHint={atbEmpty}
         onPress={() => atb && openFullscreen('atb', atb)}

@@ -46,16 +46,53 @@ export function exclusiveStoreForName(name: string): StoreId | null {
 }
 
 /**
+ * Remove store-only private-label phrases so the other chain can be searched by product type.
+ * Works on the raw name: «2,5%» and pack size must survive for the hard gates.
+ */
+export function stripExclusiveBrand(name: string): string {
+  let out = name;
+  for (const brand of [...SILPO_EXCLUSIVE_BRANDS, ...ATB_EXCLUSIVE_BRANDS]) {
+    const phrase = brand.split(' ').join('\\s+');
+    out = out.replace(
+      new RegExp(`(^|[^a-zа-яіїєґё])[«"“]?${phrase}[»"”]?(?![a-zа-яіїєґё])`, 'gi'),
+      '$1 ',
+    );
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Catalog search string for a store. When the item is the other chain's private label,
+ * the brand is stripped and the result is a cross-brand substitute.
+ */
+export function lookupQueryForStore(
+  itemName: string,
+  store: StoreId,
+): { query: string; substitute: boolean } {
+  const exclusive = exclusiveStoreForName(itemName);
+  if (exclusive != null && exclusive !== store) {
+    return { query: stripExclusiveBrand(itemName) || itemName.trim(), substitute: true };
+  }
+  return { query: itemName.trim(), substitute: false };
+}
+
+/**
  * Decide whether a catalog/search hit is a plausible match for this shop.
  * Rejects cross-store private labels and weak name collisions (Премія → Преміум).
+ * `allowSubstitute`: the query's own private label is ignored (cross-brand analogs); type,
+ * fat and size gates still apply.
  */
 export function catalogHitAcceptable(opts: {
   queryName: string;
   hitName: string;
   hitBrand?: string | null;
   targetStore: StoreId;
+  allowSubstitute?: boolean;
 }): boolean {
-  const exclusive = exclusiveStoreForName(opts.queryName);
+  const queryName = opts.allowSubstitute
+    ? stripExclusiveBrand(opts.queryName) || opts.queryName
+    : opts.queryName;
+  const exclusive = exclusiveStoreForName(queryName);
   if (exclusive != null && exclusive !== opts.targetStore) return false;
 
   const hitBlob = `${opts.hitName} ${opts.hitBrand ?? ''}`.trim();
@@ -66,26 +103,18 @@ export function catalogHitAcceptable(opts: {
   if (exclusive === opts.targetStore) {
     const own =
       opts.targetStore === 'silpo' ? SILPO_EXCLUSIVE_BRANDS : ATB_EXCLUSIVE_BRANDS;
-    const queryBrand = findExclusiveBrand(opts.queryName, own);
+    const queryBrand = findExclusiveBrand(queryName, own);
     if (queryBrand && !containsBrandPhrase(hitBlob, queryBrand)) return false;
   }
 
-  const rel = scoreProductRelevance(opts.queryName, hitBlob || opts.hitName);
+  const rel = scoreProductRelevance(queryName, hitBlob || opts.hitName);
   return rel.ok && rel.score >= 40;
 }
 
 /**
  * Чи варто шукати товар у каталозі цієї мережі.
- * Обмежуємо лише private-label (Премія / Своя лінія…).
- * Національні бренди (Моршинська тощо) шукаємо в ОБОХ мережах,
- * навіть якщо в чеках товар був лише з одного магазину.
+ * Завжди так: для private label іншої мережі шукаємо замінник (див. lookupQueryForStore).
  */
-export function shouldLookupStore(
-  itemName: string,
-  store: StoreId,
-  _counts?: { silpo: number; atb: number },
-): boolean {
-  const exclusive = exclusiveStoreForName(itemName);
-  if (exclusive != null) return exclusive === store;
+export function shouldLookupStore(_itemName: string, _store: StoreId): boolean {
   return true;
 }

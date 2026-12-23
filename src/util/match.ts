@@ -45,7 +45,7 @@ const MIN_DISCOUNT_RATIO = 0.2;
 
 function toCents(c: unknown): number | null {
   // catalog prices are UAH
-  if (typeof c === 'number' && Number.isFinite(c)) return Math.round(c * 100);
+  if (typeof c === 'number' && Number.isFinite(c) && c > 0) return Math.round(c * 100);
   if (typeof c === 'string' && c.trim()) {
     const n = Number(c.replace(',', '.').replace(/[^\d.-]/g, ''));
     if (!Number.isNaN(n) && n > 0) return Math.round(n * 100);
@@ -56,9 +56,6 @@ function toCents(c: unknown): number | null {
 export function extractPriceCents(raw: unknown): number | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
-  const display = toCents(o.displayPrice);
-  if (display != null) return display;
-
   const base = toCents(o.price);
   if (base != null) {
     // Промо/картка поруч із `price` перемагає, лише якщо вона в тій самій одиниці
@@ -71,7 +68,26 @@ export function extractPriceCents(raw: unknown): number | null {
     const cents = toCents(c);
     if (cents != null) return cents;
   }
-  return null;
+  // Last resort: Silpo often puts ₴/100 г here (water 0.19), not the shelf price.
+  return toCents(o.displayPrice);
+}
+
+/** Below this share of the last paid price a shelf price is a unit mix-up, not a discount. */
+const MIN_LAST_PRICE_RATIO = 0.15;
+
+/**
+ * Rejects nonsense shelf prices (0.19 ₴ water). Weighted goods are compared in ₴/кг against a
+ * receipt price of unknown unit, so both floors apply to piece goods only.
+ */
+export function isPlausibleShelfPriceCents(
+  priceCents: number | null | undefined,
+  opts?: { lastPriceCents?: number | null; byWeight?: boolean },
+): boolean {
+  if (priceCents == null || !Number.isFinite(priceCents) || priceCents <= 0) return false;
+  if (opts?.byWeight) return true;
+  if (priceCents < 100) return false;
+  const last = opts?.lastPriceCents;
+  return !(last != null && last > 0 && priceCents < last * MIN_LAST_PRICE_RATIO);
 }
 
 /** True when catalog/offer prices show a real discount (was > now). */

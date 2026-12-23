@@ -1,10 +1,62 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { normalizeItemName } from '../util/itemName';
 
 /**
  * Index N holds the SQL that upgrades the schema to `user_version` N + 1.
  * Never edit a shipped entry; append a new one.
  */
-const MIGRATIONS: string[] = [
+/** SQL, or a function that inspects the schema first and returns the SQL to run. */
+type Migration = string | ((db: SQLiteDatabase) => Promise<string>);
+
+/** `ALTER TABLE … ADD COLUMN` only for missing columns (pre-versioning builds may have them). */
+async function addMissingColumns(
+  db: SQLiteDatabase,
+  table: string,
+  columns: Record<string, string>,
+): Promise<string> {
+  const existing = new Set(
+    (await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`)).map((c) => c.name),
+  );
+  return Object.entries(columns)
+    .filter(([name]) => !existing.has(name))
+    .map(([name, type]) => `ALTER TABLE ${table} ADD COLUMN ${name} ${type};`)
+    .join('\n');
+}
+
+const sqlText = (v: string | null) => (v == null ? 'NULL' : `'${v.replace(/'/g, "''")}'`);
+
+/**
+ * Branch builds kept flags on item_stats keyed by *their* norm_name, whose normalization turned
+ * apostrophes into spaces (ours drops them). Re-key from display_name so the flags still match
+ * after the next stats rebuild. Reads the schema itself: our own builds never had these columns.
+ */
+async function copyBranchFlags(db: SQLiteDatabase): Promise<string> {
+  const cols = new Set(
+    (await db.getAllAsync<{ name: string }>('PRAGMA table_info(item_stats)')).map((c) => c.name),
+  );
+  if (!cols.has('starred_at')) return ''; // our own builds: nothing to copy
+  const rows = await db.getAllAsync<{
+    display_name: string;
+    starred: string | null;
+    bookmarked_at: string | null;
+    hidden_from_often_at: string | null;
+  }>(
+    `SELECT display_name, COALESCE(NULLIF(starred_at, ''), pinned_at) AS starred,
+            bookmarked_at, hidden_from_often_at
+     FROM item_stats
+     WHERE COALESCE(starred_at, pinned_at, bookmarked_at, hidden_from_often_at) IS NOT NULL`,
+  );
+  return rows
+    .map((r) => {
+      const norm = normalizeItemName(r.display_name);
+      if (!norm) return '';
+      return `INSERT OR IGNORE INTO item_flags (norm_name, starred_at, bookmarked_at, hidden_from_often_at)
+        VALUES (${sqlText(norm)}, ${sqlText(r.starred)}, ${sqlText(r.bookmarked_at)}, ${sqlText(r.hidden_from_often_at)});`;
+    })
+    .join('\n');
+}
+
+const MIGRATIONS: Migration[] = [
   // v1: the original schema. IF NOT EXISTS leaves pre-versioning installs untouched.
   `
   CREATE TABLE IF NOT EXISTS receipts (
@@ -55,6 +107,35 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS idx_receipts_recent ON receipts(COALESCE(bought_at, '') DESC, id DESC);
   `,
+  // v3: «Часто купую» user flags + catalog cache for often-buy prices.
+  // Flags live in their own table so the item_stats rebuild never touches them. Builds of the
+  // local-apk branch stored them as item_stats columns without a version bump: ensure those
+  // columns exist (so the copy below is valid), then copy them over.
+  async (db) => `
+  ${await addMissingColumns(db, 'item_stats', {
+    pinned_at: 'TEXT',
+    starred_at: 'TEXT',
+    bookmarked_at: 'TEXT',
+    hidden_from_often_at: 'TEXT',
+  })}
+  CREATE TABLE IF NOT EXISTS item_flags (
+    norm_name TEXT PRIMARY KEY,
+    starred_at TEXT,
+    bookmarked_at TEXT,
+    hidden_from_often_at TEXT
+  );
+  ${await copyBranchFlags(db)}
+  CREATE TABLE IF NOT EXISTS often_buy_cache (
+    norm_name TEXT NOT NULL,
+    store TEXT NOT NULL CHECK (store IN ('silpo', 'atb')),
+    variants_json TEXT NOT NULL DEFAULT '[]',
+    is_miss INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (norm_name, store)
+  );
+  -- Rows written by branch builds have another shape (no productKeys); it is only a cache.
+  DELETE FROM often_buy_cache;
+  `,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {
@@ -65,7 +146,9 @@ async function readVersion(db: SQLiteDatabase): Promise<number> {
 /** Apply pending migrations, each together with its version bump in one transaction. */
 export async function migrate(db: SQLiteDatabase, isWeb: boolean): Promise<void> {
   for (let v = await readVersion(db); v < MIGRATIONS.length; v += 1) {
-    const sql = `${MIGRATIONS[v]}\nPRAGMA user_version = ${v + 1};`;
+    const step = MIGRATIONS[v];
+    const body = typeof step === 'string' ? step : await step(db);
+    const sql = `${body}\nPRAGMA user_version = ${v + 1};`;
     // Exclusive transactions are not available on web.
     if (isWeb) {
       await db.withTransactionAsync(() => db.execAsync(sql));

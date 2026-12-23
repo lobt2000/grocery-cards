@@ -5,6 +5,7 @@
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "bwip-js": "^4.11.4",
     "expo": "~58.1.5",
     "expo-auth-session": "~58.0.21",
     "expo-background-task": "~58.0.16",
@@ -36,17 +37,20 @@
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "sharp": "^0.35.6",
     "tsx": "^4.23.16",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
+    "android": "expo run:android",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "tsx --test \"tests/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "android:release": "expo run:android --variant release",
+    "icons": "node scripts/generate-app-icons.mjs"
   },
   "private": true
 }

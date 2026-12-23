@@ -1,31 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
+  applyFlagAction,
   createGeneration,
+  pickKey,
   verdictKey,
+  type FlagAction,
   type Verdict,
   type VerdictRequest,
 } from '../components/proposals/logic';
 import type { ToastState } from '../components/proposals/Toast';
-import { isJunkItemName, listTopItems, type ItemStat } from '../db/frequency';
+import {
+  listAllItems,
+  listOftenBuyItems,
+  removeFromOftenBuy,
+  toggleItemBookmark,
+  toggleItemStar,
+  type ItemStat,
+} from '../db/frequency';
 import { setProductLink } from '../db/productLinks';
 import { tn } from '../i18n/notify';
+import { t } from '../i18n/uk';
 import { runSaleNotifyCycle } from '../notifications/runner';
 import {
   buildSaleMatches,
   fillOftenBuyPrices,
+  loadCachedOftenBuyPrices,
+  type CatalogVariant,
   type OftenBuyPrice,
   type SaleMatch,
 } from '../sync/saleMatches';
 
-async function readTopItems(): Promise<ItemStat[]> {
-  const rows = await listTopItems(50);
-  return rows.filter((r) => !isJunkItemName(r.display_name)).slice(0, 40);
-}
-
 export function useProposals() {
   const [matches, setMatches] = useState<SaleMatch[]>([]);
-  const [top, setTop] = useState<ItemStat[]>([]);
+  const [lists, setLists] = useState<{ often: ItemStat[]; all: ItemStat[] }>({
+    often: [],
+    all: [],
+  });
+  const [picks, setPicks] = useState<ReadonlyMap<string, CatalogVariant>>(new Map());
   const [oftenPrices, setOftenPrices] = useState<Map<string, OftenBuyPrice>>(new Map());
   const [busy, setBusy] = useState(false);
   const [pricingBusy, setPricingBusy] = useState(false);
@@ -36,43 +48,60 @@ export function useProposals() {
   // Refs, а не state: перевірки мають бачити актуальне значення без ре-рендера.
   const busyRef = useRef(false);
   const pricingRef = useRef(false);
-  const hasLiveRef = useRef(false);
+  const pricingAgainRef = useRef(false);
+  /** Товари, для яких ціни вже взяті з мережі (скан або підвантаження). */
+  const pricedRef = useRef<ReadonlySet<string>>(new Set());
   const toastId = useRef(0);
   const [priceRun] = useState(createGeneration);
   const [topRun] = useState(createGeneration);
 
   const applyPrices = useCallback((rows: OftenBuyPrice[]) => {
-    hasLiveRef.current = rows.some((p) => p.silpoVariants.length || p.atbVariants.length);
+    const found = rows.some((p) => p.silpoVariants.length || p.atbVariants.length);
+    // Порожній результат (офлайн) не вважаємо отриманими цінами — спробуємо ще.
+    pricedRef.current = new Set(found ? rows.map((p) => p.normName) : []);
     setOftenPrices(new Map(rows.map((p) => [p.normName, p])));
   }, []);
 
   const loadLocal = useCallback(async () => {
     const id = topRun.next();
     try {
-      const rows = await readTopItems();
-      if (topRun.isCurrent(id)) setTop(rows);
+      const [often, all] = await Promise.all([listOftenBuyItems(40), listAllItems()]);
+      if (topRun.isCurrent(id)) setLists({ often, all });
     } catch {
       // ignore
     }
   }, [topRun]);
 
-  /** Підвантажує ціни «часто купую», якщо їх ще немає і нічого не виконується. */
+  /**
+   * Спершу ціни з кешу (без мережі), потім свіжі у фоні. Нічого не робить у мережі,
+   * якщо всі товари «часто купую» вже мають ціни.
+   */
   const loadOftenPrices = useCallback(async () => {
-    if (busyRef.current || pricingRef.current || hasLiveRef.current) return;
+    if (busyRef.current) return;
+    if (pricingRef.current) {
+      // Список міг змінитися (зірка) — пройдемо ще раз після поточного запиту.
+      pricingAgainRef.current = true;
+      return;
+    }
     const id = priceRun.next();
     pricingRef.current = true;
-    setPricingBusy(true);
     try {
-      const rows = await fillOftenBuyPrices(40);
-      // Поки чекали, міг стартувати скан — його ціни новіші.
-      if (!priceRun.isCurrent(id)) return;
-      applyPrices(rows);
-      const filled = rows.filter((p) => p.silpoVariants.length || p.atbVariants.length).length;
-      const silpoHits = rows.reduce((n, p) => n + p.silpoVariants.length, 0);
-      const atbHits = rows.reduce((n, p) => n + p.atbVariants.length, 0);
-      setMsg(
-        `Ціни «часто купую»: ${filled}/${rows.length} товарів · Сільпо ${silpoHits} · АТБ ${atbHits} варіантів (обидва каталоги без логіну)`,
-      );
+      do {
+        pricingAgainRef.current = false;
+        const items = await listOftenBuyItems(40);
+        if (items.every((i) => pricedRef.current.has(i.norm_name))) continue;
+        const cached = await loadCachedOftenBuyPrices(40).catch(() => []);
+        if (!priceRun.isCurrent(id)) return;
+        // Кеш лише заповнює прогалини: уже показані живі ціни свіжіші.
+        setOftenPrices(
+          (prev) => new Map([...cached.map((p) => [p.normName, p] as const), ...prev]),
+        );
+        setPricingBusy(true);
+        const rows = await fillOftenBuyPrices(40);
+        // Поки чекали, міг стартувати скан — його ціни новіші.
+        if (!priceRun.isCurrent(id)) return;
+        applyPrices(rows);
+      } while (pricingAgainRef.current && priceRun.isCurrent(id));
     } catch (e) {
       if (priceRun.isCurrent(id)) setMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -101,6 +130,7 @@ export function useProposals() {
       }).catch(() => {});
       if (!priceRun.isCurrent(id)) return;
       setMatches(result.matches);
+      setPicks(new Map());
       applyPrices(result.oftenBuyPrices);
       setMsg(result.note);
       await loadLocal();
@@ -151,10 +181,70 @@ export function useProposals() {
     [showToast, writeVerdict],
   );
 
+  const pickVariant = useCallback((itemNorm: string, variant: CatalogVariant) => {
+    setPicks((prev) => new Map(prev).set(pickKey(itemNorm, variant.store), variant));
+  }, []);
+
+  /** Оптимістично змінює списки, пише в БД і перечитує. */
+  const changeFlags = useCallback(
+    async (normName: string, action: FlagAction, write: () => Promise<unknown>) => {
+      // Незавершене читання не повинно затерти оптимістичний стан.
+      topRun.next();
+      setLists((prev) => applyFlagAction(prev.often, prev.all, normName, action));
+      try {
+        await write();
+      } catch {
+        showToast(tn.match.saveFailed);
+      }
+      await loadLocal();
+      void loadOftenPrices();
+    },
+    [loadLocal, loadOftenPrices, showToast, topRun],
+  );
+
+  const onStar = useCallback(
+    (normName: string) => void changeFlags(normName, 'star', () => toggleItemStar(normName)),
+    [changeFlags],
+  );
+
+  const onBookmark = useCallback(
+    (normName: string) =>
+      void changeFlags(normName, 'bookmark', () => toggleItemBookmark(normName)),
+    [changeFlags],
+  );
+
+  const onRemove = useCallback(
+    (item: { norm_name: string; starred_at: string | null; bookmarked_at: string | null }) => {
+      const name = item.norm_name;
+      const written = changeFlags(name, 'remove', () => removeFromOftenBuy(name));
+      const restore = async () => {
+        await written;
+        try {
+          // Зірка знімає «прибрано»; далі повертаємо колишні прапорці.
+          if (!(await toggleItemStar(name))) await toggleItemStar(name);
+          if (!item.starred_at) await toggleItemStar(name);
+          if (item.bookmarked_at && !(await toggleItemBookmark(name))) {
+            await toggleItemBookmark(name);
+          }
+        } catch {
+          showToast(tn.match.saveFailed);
+        }
+        await loadLocal();
+        void loadOftenPrices();
+      };
+      showToast(t.proposals.removed, () => {
+        setToast(null);
+        void restore();
+      });
+    },
+    [changeFlags, loadLocal, loadOftenPrices, showToast],
+  );
+
   useFocusEffect(
     useCallback(() => {
       void loadLocal();
-    }, [loadLocal]),
+      void loadOftenPrices();
+    }, [loadLocal, loadOftenPrices]),
   );
 
   useEffect(
@@ -167,7 +257,13 @@ export function useProposals() {
 
   return {
     matches,
-    top,
+    often: lists.often,
+    allItems: lists.all,
+    picks,
+    pickVariant,
+    onStar,
+    onBookmark,
+    onRemove,
     oftenPrices,
     busy,
     pricingBusy,

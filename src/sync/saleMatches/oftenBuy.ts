@@ -1,10 +1,11 @@
 /** Ціни для «Часто купую». */
-import { isJunkItemName, listItemStats } from '../../db/frequency';
+import { isJunkItemName, listOftenBuyItems } from '../../db/frequency';
+import { isCacheFresh, pruneOftenBuyCache, STALE_LIMIT_MS } from '../../db/oftenBuyCache';
 import { hasSalePrice } from '../../util/match';
-import { loadLinks, probeCatalogs, type CatalogResults } from './catalogProbe';
+import { addRanked, loadLinks, probeCatalogs, readCache, type CatalogResults } from './catalogProbe';
 import { comparable } from './merge';
 import { pickBestShop, quoteOf } from './price';
-import { bestHit } from './rank';
+import { bestHit, toAlternatives } from './rank';
 import type { MatchItem, OftenBuyPrice, SaleMatch, StoreId } from './types';
 
 export function buildOftenBuyPriceRows(
@@ -22,8 +23,9 @@ export function buildOftenBuyPriceRows(
 
     const side = (store: StoreId) => {
       const variants = catalog[store].get(item.norm_name) ?? [];
-      const hit = bestHit(variants);
+      const hit = bestHit(variants, item.display_name);
       const listed = hit ? comparable(hit) : null;
+      const fromMatch = match?.[`${store}PriceCents`] != null;
       const price = match?.[`${store}PriceCents`] ?? listed?.price ?? null;
       const old = match?.[`${store}OldPriceCents`] ?? listed?.old ?? null;
       return {
@@ -31,6 +33,7 @@ export function buildOftenBuyPriceRows(
         price,
         old,
         onSale: match?.[`${store}OnSale`] ?? (Boolean(hit?.onSale) || hasSalePrice(price, old)),
+        substitute: fromMatch ? Boolean(match?.[`${store}Substitute`]) : Boolean(hit?.substitute),
         quote: hit ? quoteOf(hit.name, price, hit.byWeight, price) : null,
       };
     };
@@ -48,17 +51,45 @@ export function buildOftenBuyPriceRows(
       silpoOnSale: silpo.onSale,
       atbOnSale: atb.onSale,
       bestShop: match ? match.bestShop : pickBestShop(silpo.quote, atb.quote),
+      silpoSubstitute: silpo.substitute,
+      atbSubstitute: atb.substitute,
+      silpoAlternatives: toAlternatives(silpo.variants),
+      atbAlternatives: toAlternatives(atb.variants),
     });
   }
   return out;
 }
 
-/** Швидке підвантаження цін для «Часто купую» (без логіну). */
-export async function fillOftenBuyPrices(limit = 20): Promise<OftenBuyPrice[]> {
-  const items = (await listItemStats(limit + 10))
-    .filter((i) => !isJunkItemName(i.display_name))
-    .slice(0, limit);
+async function oftenBuyItems(limit: number) {
+  return (await listOftenBuyItems(limit)).filter((i) => !isJunkItemName(i.display_name));
+}
+
+/** Миттєвий показ із кешу, без мережі. */
+export async function loadCachedOftenBuyPrices(limit = 40): Promise<OftenBuyPrice[]> {
+  const items = await oftenBuyItems(limit);
+  if (!items.length) return [];
+  const [links, cache] = await Promise.all([loadLinks(items), readCache(items)]);
+  const catalog: CatalogResults = { silpo: new Map(), atb: new Map() };
+  for (const item of items) {
+    for (const store of ['silpo', 'atb'] as const) {
+      const entry = cache.get(item.norm_name)?.[store];
+      if (isCacheFresh(entry, Date.now(), STALE_LIMIT_MS)) {
+        addRanked(catalog, store, item, entry!.hits, links);
+      }
+    }
+  }
+  return buildOftenBuyPriceRows(items, catalog);
+}
+
+/** Ціни «часто купую» (без логіну): свіже з кешу, решта з каталогів. */
+export async function fillOftenBuyPrices(limit = 40): Promise<OftenBuyPrice[]> {
+  const items = await oftenBuyItems(limit);
   if (!items.length) return [];
   const catalog = await probeCatalogs(items, await loadLinks(items));
+  try {
+    await pruneOftenBuyCache(items.map((i) => i.norm_name));
+  } catch {
+    // stale rows are harmless
+  }
   return buildOftenBuyPriceRows(items, catalog);
 }

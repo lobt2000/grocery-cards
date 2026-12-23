@@ -1,27 +1,10 @@
+import { compareOftenBuy, oftenBuyScore } from '../util/oftenBuyScore';
 import { singleFlight } from '../util/singleFlight';
-import { getDb, withWriteTransaction } from './database';
+import { isJunkItemName, normalizeItemName } from '../util/itemName';
+import { getDb, withWriteLock, withWriteTransaction } from './database';
 import { parseBoughtAt } from './insightsMath';
 
-/** Normalize product names for frequency / promo matching. */
-export function normalizeItemName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/ё/g, 'е')
-    .replace(/['’ʼ‘`´]/g, '')
-    .replace(/[^a-zа-яіїєґ0-9\s]+/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/** Skip checkout noise (bags, etc.) from often-buy / proposals. */
-export function isJunkItemName(name: string): boolean {
-  const n = normalizeItemName(name);
-  if (!n) return true;
-  if (/^(пакет|пакетик|пакети|торба|сумка|пакет\s*майка|майка)(\s|$)/i.test(n)) return true;
-  if (n === 'пакет' || n.startsWith('пакет ') || n.endsWith(' пакет')) return true;
-  if (/пакет\s*(майка|поліетилен|поліетиленовий)/i.test(n)) return true;
-  return false;
-}
+export { isJunkItemName, normalizeItemName } from '../util/itemName';
 
 export type ItemStat = {
   id: number;
@@ -34,6 +17,10 @@ export type ItemStat = {
   silpo_count: number;
   atb_count: number;
   product_key: string | null;
+  /** From `item_flags` (user choices; survive stats rebuilds). */
+  starred_at: string | null;
+  bookmarked_at: string | null;
+  hidden_from_often_at: string | null;
 };
 
 /** Rebuild often-buy table from all receipt_items. Concurrent calls share one run. */
@@ -147,20 +134,105 @@ async function rebuild(): Promise<number> {
   });
 }
 
-export async function listTopItems(limit = 80): Promise<ItemStat[]> {
+const STATS_SELECT = `
+  SELECT s.id, s.norm_name, s.display_name, s.buy_count, s.receipt_count, s.last_bought_at,
+         s.last_price_cents, s.silpo_count, s.atb_count, s.product_key,
+         f.starred_at, f.bookmarked_at, f.hidden_from_often_at
+  FROM item_stats s
+  LEFT JOIN item_flags f ON f.norm_name = s.norm_name`;
+
+async function loadAllStats(): Promise<ItemStat[]> {
   const db = await getDb();
-  return db.getAllAsync<ItemStat>(
-    `SELECT * FROM item_stats
-     ORDER BY receipt_count DESC, buy_count DESC, display_name ASC
-     LIMIT ?`,
-    limit,
-  );
+  const rows = await db.getAllAsync<ItemStat>(STATS_SELECT);
+  return rows.filter((r) => !isJunkItemName(r.display_name));
 }
 
+function sortOftenBuy(rows: ItemStat[]): ItemStat[] {
+  const now = Date.now();
+  return [...rows].sort((a, b) => compareOftenBuy(a, b, now));
+}
+
+/**
+ * «Часто купую»: auto top by score (excluding hidden and starred) ∪ starred.
+ * Sorted: bookmarks first, then score.
+ */
+export async function listOftenBuyItems(autoLimit = 40): Promise<ItemStat[]> {
+  const rows = await loadAllStats();
+  const now = Date.now();
+  const auto = rows
+    .filter((r) => !r.hidden_from_often_at && !r.starred_at)
+    .map((r) => ({ r, score: oftenBuyScore(r, now) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, autoLimit)
+    .map((x) => x.r);
+  return sortOftenBuy([...auto, ...rows.filter((r) => r.starred_at)]);
+}
+
+/** @deprecated use listOftenBuyItems */
+export function listTopItems(limit = 80): Promise<ItemStat[]> {
+  return listOftenBuyItems(limit);
+}
+
+/** Matcher input: every non-junk item, best first (bookmarks, then score). */
 export async function listItemStats(limit = 200): Promise<ItemStat[]> {
-  const db = await getDb();
-  return db.getAllAsync<ItemStat>(
-    `SELECT * FROM item_stats ORDER BY receipt_count DESC, buy_count DESC LIMIT ?`,
-    limit,
+  return sortOftenBuy(await loadAllStats()).slice(0, limit);
+}
+
+/** Full purchase history for «Мої товари». */
+export async function listAllItems(): Promise<ItemStat[]> {
+  return sortOftenBuy(await loadAllStats());
+}
+
+type FlagPatch = Partial<Pick<ItemStat, 'starred_at' | 'bookmarked_at' | 'hidden_from_often_at'>>;
+
+async function patchFlags(normName: string, patch: (cur: FlagPatch) => FlagPatch): Promise<FlagPatch> {
+  return withWriteLock(async () => {
+    const db = await getDb();
+    const cur =
+      (await db.getFirstAsync<FlagPatch>(
+        `SELECT starred_at, bookmarked_at, hidden_from_often_at FROM item_flags WHERE norm_name = ?`,
+        normName,
+      )) ?? {};
+    const next = { ...cur, ...patch(cur) };
+    await db.runAsync(
+      `INSERT INTO item_flags (norm_name, starred_at, bookmarked_at, hidden_from_often_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(norm_name) DO UPDATE SET
+         starred_at = excluded.starred_at,
+         bookmarked_at = excluded.bookmarked_at,
+         hidden_from_often_at = excluded.hidden_from_often_at`,
+      normName,
+      next.starred_at ?? null,
+      next.bookmarked_at ?? null,
+      next.hidden_from_often_at ?? null,
+    );
+    return next;
+  });
+}
+
+/** Star (from «Мої товари») → always in «Часто купую». Returns the new starred state. */
+export async function toggleItemStar(normName: string): Promise<boolean> {
+  const next = await patchFlags(normName, (cur) =>
+    cur.starred_at
+      ? { starred_at: null, bookmarked_at: null }
+      : { starred_at: new Date().toISOString(), hidden_from_often_at: null },
   );
+  return Boolean(next.starred_at);
+}
+
+/** Bookmark → float to the top of «Часто купую». Returns the new bookmarked state. */
+export async function toggleItemBookmark(normName: string): Promise<boolean> {
+  const next = await patchFlags(normName, (cur) => ({
+    bookmarked_at: cur.bookmarked_at ? null : new Date().toISOString(),
+  }));
+  return Boolean(next.bookmarked_at);
+}
+
+/** Remove from «Часто купую»: hide from the auto list and clear star + bookmark. */
+export async function removeFromOftenBuy(normName: string): Promise<void> {
+  await patchFlags(normName, () => ({
+    starred_at: null,
+    bookmarked_at: null,
+    hidden_from_often_at: new Date().toISOString(),
+  }));
 }

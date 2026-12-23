@@ -1,0 +1,86 @@
+/// <reference types="node" />
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { migrate } from '../../src/db/migrations';
+
+/** Minimal expo-sqlite-shaped adapter over node:sqlite (the web path: withTransactionAsync). */
+function openDb(): { db: SQLiteDatabase; raw: DatabaseSync } {
+  const raw = new DatabaseSync(':memory:');
+  const db = {
+    getAllAsync: async (sql: string, ...params: unknown[]) => raw.prepare(sql).all(...(params as [])),
+    getFirstAsync: async (sql: string, ...params: unknown[]) =>
+      raw.prepare(sql).get(...(params as [])) ?? null,
+    execAsync: async (sql: string) => raw.exec(sql),
+    withTransactionAsync: async (task: () => Promise<void>) => {
+      raw.exec('BEGIN');
+      try {
+        await task();
+        raw.exec('COMMIT');
+      } catch (e) {
+        raw.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  } as unknown as SQLiteDatabase;
+  return { db, raw };
+}
+
+const version = (raw: DatabaseSync) =>
+  (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+
+test('fresh install reaches the latest version with item_flags and an empty cache', async () => {
+  const { db, raw } = openDb();
+  await migrate(db, true);
+  assert.equal(version(raw), 3);
+  assert.deepEqual(raw.prepare('SELECT * FROM item_flags').all(), []);
+  // Idempotent: running again is a no-op.
+  await migrate(db, true);
+  assert.equal(version(raw), 3);
+});
+
+test('database from the local-apk branch build keeps its flags (re-keyed) and drops its cache', async () => {
+  const { db, raw } = openDb();
+  // Branch schema: unversioned, flags as item_stats columns, its own cache rows.
+  raw.exec(`
+    CREATE TABLE item_stats (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, norm_name TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
+      buy_count INTEGER NOT NULL DEFAULT 0, receipt_count INTEGER NOT NULL DEFAULT 0,
+      last_bought_at TEXT, last_price_cents INTEGER, silpo_count INTEGER NOT NULL DEFAULT 0,
+      atb_count INTEGER NOT NULL DEFAULT 0, product_key TEXT,
+      pinned_at TEXT, starred_at TEXT, bookmarked_at TEXT, hidden_from_often_at TEXT);
+    CREATE TABLE often_buy_cache (norm_name TEXT NOT NULL, store TEXT NOT NULL,
+      variants_json TEXT NOT NULL DEFAULT '[]', is_miss INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL, PRIMARY KEY (norm_name, store));
+    INSERT INTO item_stats (norm_name, display_name, pinned_at) VALUES ('молоко', 'Молоко', '2026-12-01');
+    INSERT INTO item_stats (norm_name, display_name, bookmarked_at, starred_at)
+      VALUES ('м ясо', 'М’ясо куряче', '2026-12-02', '2026-12-02');
+    INSERT INTO item_stats (norm_name, display_name, hidden_from_often_at)
+      VALUES ('пиво', 'Пиво O''Hara', '2026-12-03');
+    INSERT INTO item_stats (norm_name, display_name) VALUES ('хліб', 'Хліб');
+    INSERT INTO often_buy_cache VALUES ('молоко', 'silpo', '[{"name":"x"}]', 0, '2026-12-20');
+  `);
+  await migrate(db, true);
+  assert.equal(version(raw), 3);
+  const flags = raw
+    .prepare('SELECT norm_name, starred_at, bookmarked_at, hidden_from_often_at FROM item_flags ORDER BY norm_name')
+    .all();
+  assert.deepEqual(flags.map((f) => ({ ...f })), [
+    { norm_name: 'молоко', starred_at: '2026-12-01', bookmarked_at: null, hidden_from_often_at: null },
+    // Branch key was 'м ясо' (apostrophe → space); re-keyed to our normalization.
+    { norm_name: 'мясо куряче', starred_at: '2026-12-02', bookmarked_at: '2026-12-02', hidden_from_often_at: null },
+    { norm_name: 'пиво ohara', starred_at: null, bookmarked_at: null, hidden_from_often_at: '2026-12-03' },
+  ]);
+  assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM often_buy_cache').get() as { n: number }).n, 0);
+});
+
+test('database from our previous build (v2) upgrades without touching data', async () => {
+  const { db, raw } = openDb();
+  await migrate(db, true);
+  raw.exec(`INSERT INTO item_stats (norm_name, display_name) VALUES ('сир', 'Сир')`);
+  raw.exec('PRAGMA user_version = 2');
+  await migrate(db, true);
+  assert.equal(version(raw), 3);
+  assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
+});

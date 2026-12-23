@@ -6,7 +6,8 @@ export type SaleMatch = {
   buyCount: number;
   receiptCount: number;
   lastPriceCents: number | null;
-  matchBy: 'id' | 'name' | 'catalog';
+  /** 'substitute' — показано замінник іншого бренду (private label іншої мережі). */
+  matchBy: 'id' | 'name' | 'catalog' | 'substitute';
   silpoOffer: string | null;
   atbOffer: string | null;
   silpoPriceCents: number | null;
@@ -33,6 +34,11 @@ export type SaleMatch = {
   /** 0..1; 1 — збіг за ключем або підтверджено. */
   silpoConfidence?: number | null;
   atbConfidence?: number | null;
+  silpoSubstitute?: boolean;
+  atbSubstitute?: boolean;
+  /** До 6 прийнятних варіантів (найкращі спершу, включно з показаним); вибір є, коли їх ≥ 2. */
+  silpoAlternatives?: CatalogVariant[];
+  atbAlternatives?: CatalogVariant[];
 };
 
 /** Один варіант з каталогу (упаковка / бренд / вагове). */
@@ -54,6 +60,8 @@ export type CatalogVariant = {
   externalKey?: string;
   confidence?: number;
   confirmed?: boolean;
+  /** Інший бренд замість private label з чека. */
+  substitute?: boolean;
 };
 
 export type OftenBuyPrice = {
@@ -67,6 +75,10 @@ export type OftenBuyPrice = {
   silpoOnSale: boolean;
   atbOnSale: boolean;
   bestShop?: StoreId | null;
+  silpoSubstitute?: boolean;
+  atbSubstitute?: boolean;
+  silpoAlternatives?: CatalogVariant[];
+  atbAlternatives?: CatalogVariant[];
 };
 
 export type Offer = {
@@ -91,4 +103,5 @@ export type MatchItem = {
   receipt_count: number;
   silpo_count: number;
   atb_count: number;
+  last_price_cents?: number | null;
 };

@@ -1,17 +1,21 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
-import { Barcode } from './Barcode';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n/uk';
 import { colors, radius, spacing } from '../theme';
+import { tillSymbolFormat, type TillStore } from '../util/tillSymbol';
+import { TillCode } from './TillCode';
 
 type Props = {
+  /** Decides the till symbol (Silpo barcode, ATB Data Matrix). */
+  store: TillStore;
   storeLabel: string;
   accent: string;
   payload: string | null;
-  /** Silpo tills read the card number as a 1D barcode (like the plastic card). */
-  codeKind?: 'qr' | 'barcode';
   emptyHint: string;
   statusLine?: string | null;
+  /** ↻ button: re-fetch the code from the store (shown when logged in). */
+  canRefresh?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   onPress?: () => void;
   onLongPress?: () => void;
   onSetupPress?: () => void;
@@ -20,14 +24,24 @@ type Props = {
 export function LoyaltyCode({
   storeLabel,
   accent,
+  store,
   payload,
-  codeKind = 'qr',
   emptyHint,
   statusLine,
+  canRefresh,
+  refreshing,
+  onRefresh,
   onPress,
   onLongPress,
   onSetupPress,
 }: Props) {
+  const format = tillSymbolFormat(store);
+  const ready =
+    format === 'barcode'
+      ? t.loyalty.barcodeReady
+      : format === 'datamatrix'
+        ? t.loyalty.dataMatrixReady
+        : t.loyalty.qrReady;
   return (
     <Pressable
       onPress={payload ? onPress : onSetupPress}
@@ -36,21 +50,38 @@ export function LoyaltyCode({
     >
       <View style={styles.header}>
         <Text style={[styles.label, { color: accent }]}>{storeLabel}</Text>
-        <Text style={[styles.badge, { backgroundColor: accent + '22', color: accent }]}>
-          {payload ? (codeKind === 'barcode' ? t.loyalty.barcodeReady : t.loyalty.qrReady) : t.loyalty.setup}
-        </Text>
+        <View style={styles.headerRight}>
+          {canRefresh && onRefresh ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onRefresh();
+              }}
+              disabled={refreshing}
+              hitSlop={10}
+              style={[styles.refreshBtn, { borderColor: accent }]}
+              accessibilityRole="button"
+              accessibilityLabel={t.loyalty.refresh}
+            >
+              {refreshing ? (
+                <ActivityIndicator size="small" color={accent} />
+              ) : (
+                <Text style={[styles.refreshText, { color: accent }]}>↻</Text>
+              )}
+            </Pressable>
+          ) : null}
+          <Text style={[styles.badge, { backgroundColor: accent + '22', color: accent }]}>
+            {payload ? ready : t.loyalty.setup}
+          </Text>
+        </View>
       </View>
 
       {payload ? (
         <View style={styles.codeWrap}>
           <View style={styles.qrPad}>
-            {codeKind === 'barcode' ? (
-              <Barcode value={payload} width={260} height={90} />
-            ) : (
-              <QRCode value={payload} size={180} backgroundColor="#fff" color="#111" />
-            )}
+            <TillCode store={store} value={payload} size={format === 'barcode' ? 260 : 180} />
           </View>
-          {codeKind === 'qr' ? (
+          {format !== 'barcode' ? (
             <Text style={styles.payload} numberOfLines={2}>
               {payload.length > 28 ? `${payload.slice(0, 14)}…${payload.slice(-10)}` : payload}
             </Text>
@@ -86,6 +117,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.md,
   },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  refreshBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  refreshText: { fontSize: 16, fontWeight: '700', lineHeight: 18 },
   label: { fontSize: 18, fontWeight: '700' },
   badge: {
     fontSize: 11,
