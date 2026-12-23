@@ -36,7 +36,7 @@ function Sparkline({ points }: { points: PricePoint[] }) {
           <Polyline
             points={xy.map((p) => `${p.x},${p.y}`).join(' ')}
             fill="none"
-            stroke={colors.ok}
+            stroke={colors.primary}
             strokeWidth={2}
           />
           {xy.map((p, i) => (
@@ -68,7 +68,7 @@ export function PriceHistorySheet({
         {state?.error ? (
           <Text style={styles.error}>{state.error}</Text>
         ) : !state?.points ? (
-          <ActivityIndicator color={colors.ok} style={styles.loading} />
+          <ActivityIndicator color={colors.primary} style={styles.loading} />
         ) : state.points.length === 0 ? (
           <Text style={styles.caption}>{ti.historyEmpty}</Text>
         ) : (
@@ -105,7 +105,7 @@ const styles = StyleSheet.create({
   caption: textStyles.caption,
   title: { color: colors.text, fontSize: 18, fontWeight: '800', marginBottom: spacing.md },
   loading: { marginVertical: spacing.xl },
-  error: { color: colors.warn },
+  error: { color: colors.danger },
   list: { flexGrow: 0, flexShrink: 1, marginTop: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, gap: spacing.sm },
   store: { width: 56, fontWeight: '800', fontSize: 12 },

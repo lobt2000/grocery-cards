@@ -6,7 +6,7 @@ import { countReceipts, getSyncState } from '../db/database';
 import { t } from '../i18n/uk';
 import { getDiagnostics } from '../sync/diagnostics';
 import { secrets } from '../storage/secrets';
-import { colors, spacing, textStyles } from '../theme';
+import { colors, spacing } from '../theme';
 
 export function StatusScreen() {
   const [lines, setLines] = useState<string[]>([]);
@@ -59,7 +59,6 @@ export function StatusScreen() {
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>{t.status.title}</Text>
       {lines.map((line) => (
         <Text key={line} style={styles.line}>
           {line}
@@ -83,7 +82,6 @@ export function StatusScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.xl, paddingBottom: 40 },
-  title: { ...textStyles.screenTitle, marginBottom: spacing.lg },
   subTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginTop: 18, marginBottom: spacing.sm },
   line: { color: colors.muted, marginBottom: 10, lineHeight: 20 },
   diag: { color: colors.warn, marginBottom: 10, lineHeight: 18, fontSize: 12 },

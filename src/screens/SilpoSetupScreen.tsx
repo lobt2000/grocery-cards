@@ -13,7 +13,7 @@ import {
 } from '../silpo/mcpAuth';
 import { fetchAndStoreSilpoLoyaltyCard, syncSilpoOfflineOrders } from '../silpo/mcpClient';
 import { CARD_SOURCE_MANUAL, normalizeCardPayload, secrets } from '../storage/secrets';
-import { colors, radius, spacing, textStyles } from '../theme';
+import { colors, radius, spacing } from '../theme';
 
 async function afterLogin(): Promise<string> {
   // Login already succeeded — a card-lookup failure must not block receipt sync.
@@ -122,7 +122,6 @@ export function SilpoSetupScreen() {
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>{t.silpoSetup.title}</Text>
 
       {loggedIn ? (
         <View style={styles.statusBox}>
@@ -200,17 +199,16 @@ export function SilpoSetupScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.xl, paddingBottom: 40 },
-  title: { ...textStyles.screenTitle, marginBottom: spacing.sm },
   sub: { color: colors.muted, marginBottom: spacing.lg, lineHeight: 20 },
   statusBox: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.ok,
+    borderColor: colors.success,
     padding: 14,
     marginBottom: spacing.lg,
   },
-  statusOk: { color: colors.ok, fontWeight: '800', fontSize: 16, marginBottom: spacing.xs },
+  statusOk: { color: colors.success, fontWeight: '800', fontSize: 16, marginBottom: spacing.xs },
   statusDetail: { color: colors.muted, marginBottom: spacing.md, lineHeight: 18 },
   btnFilled: {
     backgroundColor: colors.surfaceAlt,
@@ -232,5 +230,5 @@ const styles = StyleSheet.create({
   input: { backgroundColor: colors.bg, marginBottom: 10, minHeight: 48 },
   clear: { marginBottom: spacing.xs },
   clearText: { color: colors.muted, fontWeight: '400' },
-  msg: { color: colors.warn, marginTop: spacing.sm, lineHeight: 18 },
+  msg: { color: colors.info, marginTop: spacing.sm, lineHeight: 18 },
 });

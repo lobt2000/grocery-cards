@@ -19,7 +19,7 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        tabBarActiveTintColor: colors.ok,
+        tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.muted,
       }}
     >

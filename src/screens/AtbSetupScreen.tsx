@@ -11,7 +11,7 @@ import { afterStoreSync } from '../sync/receipts';
 import { TillCode } from '../components/TillCode';
 import { t } from '../i18n/uk';
 import { normalizeCardPayload, secrets } from '../storage/secrets';
-import { colors, radius, spacing, textStyles } from '../theme';
+import { colors, radius, spacing } from '../theme';
 
 export function AtbSetupScreen() {
   const [phone, setPhone] = useState('');
@@ -112,7 +112,6 @@ export function AtbSetupScreen() {
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>{t.atbSetup.title}</Text>
 
       {loggedIn ? (
         <View style={styles.statusBox}>
@@ -216,22 +215,21 @@ export function AtbSetupScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.xl, paddingBottom: 40 },
-  title: { ...textStyles.screenTitle, marginBottom: spacing.sm },
   sub: { color: colors.muted, marginBottom: spacing.lg, lineHeight: 20 },
   statusBox: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.ok,
+    borderColor: colors.success,
     padding: 14,
     marginBottom: spacing.lg,
   },
-  statusOk: { color: colors.ok, fontWeight: '800', fontSize: 16, marginBottom: spacing.xs },
+  statusOk: { color: colors.success, fontWeight: '800', fontSize: 16, marginBottom: spacing.xs },
   statusDetail: { color: colors.muted, marginBottom: spacing.md, lineHeight: 18 },
   label: { color: colors.text, fontWeight: '600', marginBottom: 6 },
   hint: { color: colors.muted, fontSize: 12, marginBottom: spacing.sm },
   clearText: { color: colors.muted, fontWeight: '400' },
-  msg: { color: colors.warn, marginTop: 10, lineHeight: 18 },
+  msg: { color: colors.info, marginTop: 10, lineHeight: 18 },
   qrBox: {
     backgroundColor: colors.surface,
     borderRadius: radius.xl,

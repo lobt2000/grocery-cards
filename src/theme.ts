@@ -1,18 +1,35 @@
 import type { TextStyle } from 'react-native';
 
+/**
+ * "Fresh green" palette. Colors are named by ROLE, not by hue:
+ * - primary: actions and selection (buttons, active tab, links, toggles)
+ * - success: good news (savings, price drops, "not due yet", logged in)
+ * - warn: needs attention; kept orange so it never reads as ATB gold
+ * - info: neutral notes such as sync results
+ * Store accents (silpo, atb) are brand colors and must not be reused for states.
+ */
 export const colors = {
-  bg: '#0B0F14',
-  surface: '#151B24',
-  surfaceAlt: '#1C2430',
-  text: '#EEF2F7',
-  muted: '#8B95A5',
-  border: '#2A3340',
-  ok: '#2DD4BF',
+  bg: '#0A0F0D',
+  surface: '#121A17',
+  surfaceAlt: '#1A2420',
+  text: '#ECF3EF',
+  muted: '#8FA19A',
+  border: '#26332E',
+  primary: '#34D399',
+  /** Text and spinners drawn on a primary fill. */
+  onPrimary: '#052E1F',
+  /** Text drawn on a store-colored fill (Silpo / ATB buttons). */
+  onAccent: '#111111',
+  success: '#4ADE80',
+  warn: '#FB923C',
+  danger: '#F87171',
+  info: '#93C5FD',
   silpo: '#E85D04',
   atb: '#C4A035',
-  warn: '#F0B429',
-  danger: '#F07167',
 };
+
+/** Selected-state tint: a color at ~13% alpha, e.g. tint(colors.primary). */
+export const tint = (hex: string) => `${hex}22`;
 
 export const spacing = {
   xs: 4,
@@ -52,7 +69,7 @@ export const textStyles = {
     lineHeight: 18,
   } satisfies TextStyle,
   link: {
-    color: colors.ok,
+    color: colors.primary,
     fontWeight: '600',
   } satisfies TextStyle,
 };

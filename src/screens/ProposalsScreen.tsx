@@ -10,6 +10,7 @@ import {
   type ListRenderItem,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Button } from '../components/ui/Button';
 import { AlternativesSheet, type PickerState } from '../components/proposals/AlternativesSheet';
 import {
   applyPicks,
@@ -234,7 +235,6 @@ export function ProposalsScreen() {
   // Елемент, а не компонент: інакше поле пошуку губить фокус на кожній літері.
   const header = (
     <>
-      <Text style={styles.title}>{t.proposals.title}</Text>
       <Text style={styles.sub}>{t.proposals.subtitle}</Text>
       <NotifySettingsBox />
 
@@ -242,7 +242,7 @@ export function ProposalsScreen() {
         {TABS.map((key) => (
           <Pressable
             key={key}
-            style={[styles.tab, tab === key && styles.tabOn]}
+            style={({ pressed }) => [styles.tab, tab === key && styles.tabOn, pressed && styles.pressed]}
             onPress={() => selectTab(key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === key }}
@@ -269,18 +269,12 @@ export function ProposalsScreen() {
           ) : null}
         </>
       ) : (
-        <Pressable style={styles.reload} onPress={scanOffers} disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color="#111" />
-          ) : (
-            <Text style={styles.reloadText}>{t.proposals.reload}</Text>
-          )}
-        </Pressable>
+        <Button label={t.proposals.reload} busy={busy} onPress={scanOffers} style={styles.reload} />
       )}
       {msg ? <Text style={styles.msg}>{msg}</Text> : null}
       {pricingBusy && tab === 'often' ? (
         <View style={styles.pricingRow}>
-          <ActivityIndicator color={colors.ok} />
+          <ActivityIndicator color={colors.primary} />
           <Text style={styles.hint}>{t.proposals.pricing}</Text>
         </View>
       ) : null}

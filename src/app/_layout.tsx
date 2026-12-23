@@ -13,7 +13,7 @@ const theme = {
     card: colors.surface,
     text: colors.text,
     border: colors.border,
-    primary: colors.ok,
+    primary: colors.primary,
   },
 };
 

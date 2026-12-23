@@ -48,7 +48,7 @@ export const MineRow = memo(function MineRow({
       </View>
       <IconButton
         name={starred ? 'star' : 'star-outline'}
-        color={starred ? colors.warn : colors.muted}
+        color={starred ? colors.primary : colors.muted}
         label={starred ? t.proposals.unstar : t.proposals.star}
         selected={starred}
         onPress={() => onStar(item.norm_name)}

@@ -27,7 +27,7 @@ export const MatchActions = memo(function MatchActions({
       <Pressable
         style={[styles.action, on && styles.actionOn]}
         onPress={() => send(on ? null : 'confirmed')}
-        hitSlop={6}
+        hitSlop={8}
         accessibilityRole="button"
         accessibilityState={{ selected: on }}
       >
@@ -36,7 +36,7 @@ export const MatchActions = memo(function MatchActions({
       <Pressable
         style={styles.action}
         onPress={() => send('rejected')}
-        hitSlop={6}
+        hitSlop={8}
         accessibilityRole="button"
       >
         <Text style={styles.actionText}>{tn.match.reject}</Text>

@@ -153,10 +153,14 @@ export function InsightsScreen() {
         const p = row.item;
         const today = data!.today;
         const inDays = daysBetween(today, p.dueDay);
-        const tone = inDays < 0 ? colors.danger : inDays === 0 ? colors.warn : colors.ok;
+        const tone = inDays < 0 ? colors.danger : inDays === 0 ? colors.warn : colors.success;
         return (
           <Pressable
-            style={[styles.card, { borderLeftWidth: 4, borderLeftColor: tone }]}
+            style={({ pressed }) => [
+              styles.card,
+              { borderLeftWidth: 4, borderLeftColor: tone },
+              pressed && styles.pressed,
+            ]}
             onPress={() => openHistory(p.name, p.displayName)}
           >
             <View style={styles.rowTop}>
@@ -182,7 +186,7 @@ export function InsightsScreen() {
         const change = row.inflation.change!;
         return (
           <View style={styles.card}>
-            <Text style={[styles.headline, { color: change > 0 ? colors.danger : colors.ok }]}>
+            <Text style={[styles.headline, { color: change > 0 ? colors.danger : colors.success }]}>
               {ti.inflationHeadline(formatPercent(change))}
             </Text>
             <Text style={styles.meta}>{ti.inflationBasis(row.inflation.itemCount)}</Text>
@@ -192,12 +196,15 @@ export function InsightsScreen() {
       case 'mover': {
         const m = row.item;
         return (
-          <Pressable style={styles.card} onPress={() => openHistory(m.name, m.displayName)}>
+          <Pressable
+            style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+            onPress={() => openHistory(m.name, m.displayName)}
+          >
             <View style={styles.rowTop}>
               <Text style={styles.name} numberOfLines={2}>
                 {m.displayName}
               </Text>
-              <Text style={[styles.badge, { color: m.change > 0 ? colors.danger : colors.ok }]}>
+              <Text style={[styles.badge, { color: m.change > 0 ? colors.danger : colors.success }]}>
                 {formatPercent(m.change)}
               </Text>
             </View>
@@ -248,7 +255,7 @@ export function InsightsScreen() {
         ListHeaderComponent={msg ? <Text style={styles.msg}>{msg}</Text> : undefined}
         ListEmptyComponent={
           !data ? (
-            msg ? undefined : <ActivityIndicator color={colors.ok} />
+            msg ? undefined : <ActivityIndicator color={colors.primary} />
           ) : (
             <View>
               <Text style={styles.headline}>{ti.emptyTitle}</Text>
@@ -282,9 +289,10 @@ const styles = StyleSheet.create({
   name: { flex: 1, color: colors.text, fontWeight: '700' },
   badge: { fontWeight: '800', fontSize: 12 },
   meta: { ...textStyles.caption, marginTop: spacing.xs },
-  confidence: { color: colors.muted, fontSize: 10, opacity: 0.7, marginTop: 2 },
+  confidence: { color: colors.muted, fontSize: 11, marginTop: 2 },
+  pressed: { opacity: 0.7 },
   headline: { color: colors.text, fontSize: 20, fontWeight: '800', marginBottom: spacing.sm },
   total: { fontWeight: '700' },
   empty: { color: colors.muted, lineHeight: 20, marginBottom: spacing.lg },
-  msg: { color: colors.warn, marginBottom: spacing.md, fontSize: 12, lineHeight: 18 },
+  msg: { color: colors.info, marginBottom: spacing.md, fontSize: 12, lineHeight: 18 },
 });

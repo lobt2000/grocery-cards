@@ -75,7 +75,7 @@ export function HomeScreen() {
         </Text>
       </View>
 
-      {busy ? <ActivityIndicator color={colors.ok} style={{ marginTop: spacing.md }} /> : null}
+      {busy ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.md }} /> : null}
       {syncMsg ? <Text style={styles.sync}>{syncMsg}</Text> : null}
     </ScrollView>
   );

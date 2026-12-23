@@ -34,25 +34,27 @@ export function Button({
   textStyle,
 }: Props) {
   const blocked = busy || disabled;
+  const onFill = color ? colors.onAccent : colors.onPrimary;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: blocked }}
       onPress={onPress}
       disabled={blocked}
-      style={[
+      style={({ pressed }) => [
         styles[variant],
-        variant === 'primary' && { backgroundColor: color ?? colors.ok },
+        variant === 'primary' && { backgroundColor: color ?? colors.primary },
+        pressed && styles.pressed,
         blocked && styles.blocked,
         style,
       ]}
     >
       {busy ? (
-        <ActivityIndicator color={variant === 'primary' ? '#111' : colors.text} />
+        <ActivityIndicator color={variant === 'primary' ? onFill : colors.text} />
       ) : (
         <Text
           style={[
-            variant === 'primary' && styles.primaryText,
+            variant === 'primary' && [styles.primaryText, { color: onFill }],
             variant === 'secondary' && styles.secondaryText,
             variant === 'link' && styles.linkText,
             variant === 'link' && color ? { color } : null,
@@ -82,8 +84,9 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   link: { alignItems: 'center', marginBottom: 10 },
-  blocked: { opacity: 0.7 },
-  primaryText: { color: '#111', fontWeight: '800' },
+  pressed: { opacity: 0.75 },
+  blocked: { opacity: 0.5 },
+  primaryText: { color: colors.onPrimary, fontWeight: '800' },
   secondaryText: { color: colors.text, fontWeight: '600' },
   linkText: { ...textStyles.link, textAlign: 'center' },
 });

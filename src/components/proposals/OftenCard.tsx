@@ -64,7 +64,7 @@ export const OftenCard = memo(function OftenCard({
         </View>
         <IconButton
           name={bookmarked ? 'bookmark' : 'bookmark-outline'}
-          color={bookmarked ? colors.ok : colors.muted}
+          color={bookmarked ? colors.primary : colors.muted}
           label={bookmarked ? t.proposals.unbookmark : t.proposals.bookmark}
           selected={bookmarked}
           onPress={() => onBookmark(item.norm_name)}

@@ -14,7 +14,7 @@ import { Button } from '../components/ui/Button';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { t } from '../i18n/uk';
 import { syncAllReceipts } from '../sync/receipts';
-import { colors, radius, spacing, textStyles } from '../theme';
+import { colors, radius, spacing, tint } from '../theme';
 import { formatDateUk } from '../util/formatDateUk';
 import { formatMoneyUah } from '../util/units';
 
@@ -152,7 +152,6 @@ export function ReceiptsScreen() {
 
   const header = (
     <>
-      <Text style={styles.title}>{t.receipts.title}</Text>
       <Text style={styles.sub}>{t.receipts.subtitle}</Text>
 
       <View style={styles.tabs}>
@@ -165,7 +164,7 @@ export function ReceiptsScreen() {
         ).map((tabItem) => {
           const active = tab === tabItem.id;
           const accent =
-            tabItem.id === 'silpo' ? colors.silpo : tabItem.id === 'atb' ? colors.atb : colors.ok;
+            tabItem.id === 'silpo' ? colors.silpo : tabItem.id === 'atb' ? colors.atb : colors.primary;
           return (
             <Pressable
               key={tabItem.id}
@@ -173,7 +172,13 @@ export function ReceiptsScreen() {
                 setTab(tabItem.id);
                 open(null);
               }}
-              style={[styles.tab, active && { backgroundColor: accent + '33', borderColor: accent }]}
+              style={({ pressed }) => [
+                styles.tab,
+                active && { backgroundColor: tint(accent), borderColor: accent },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
             >
               <Text style={[styles.tabText, active && { color: accent }]}>{tabItem.label}</Text>
             </Pressable>
@@ -203,7 +208,6 @@ export function ReceiptsScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { padding: spacing.xl, paddingBottom: 48 },
-  title: { ...textStyles.title, marginBottom: 6 },
   sub: { color: colors.muted, marginBottom: 14, lineHeight: 20 },
   tabs: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
   tab: {
@@ -216,8 +220,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   tabText: { color: colors.muted, fontWeight: '700', fontSize: 12 },
+  pressed: { opacity: 0.7 },
   syncBtn: { marginBottom: 10 },
-  msg: { color: colors.warn, marginBottom: 14, fontSize: 12, lineHeight: 18 },
+  msg: { color: colors.info, marginBottom: 14, fontSize: 12, lineHeight: 18 },
   empty: { color: colors.muted, lineHeight: 20, marginTop: spacing.md },
   card: {
     backgroundColor: colors.surface,

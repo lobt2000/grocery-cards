@@ -23,7 +23,7 @@ export function NotifySettingsBox() {
             value={!unavailable && granted && Boolean(settings?.[key])}
             onValueChange={(value) => toggle(key, value)}
             disabled={unavailable || saving || !settings}
-            trackColor={{ false: colors.border, true: colors.ok }}
+            trackColor={{ false: colors.border, true: colors.primary }}
             accessibilityLabel={label}
           />
         </View>
