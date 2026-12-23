@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router';
 import { countReceipts, getSyncState } from '../db/database';
 import { t } from '../i18n/uk';
 import { getDiagnostics } from '../sync/diagnostics';
@@ -13,6 +13,7 @@ export function StatusScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      let active = true;
       (async () => {
         const silpoCard = await secrets.getSilpoCardPayload();
         const silpoToken = await secrets.getSilpoAccessToken();
@@ -23,6 +24,7 @@ export function StatusScreen() {
         const atbSync = await getSyncState('atb');
         const silpoCount = await countReceipts('silpo');
         const atbCount = await countReceipts('atb');
+        if (!active) return;
         setLines([
           t.status.silpoCard(Boolean(silpoCard)),
           t.status.silpoLogin(Boolean(silpoToken)),
@@ -37,8 +39,14 @@ export function StatusScreen() {
           t.status.atbLastErr(atbSync?.last_error ?? '—'),
         ]);
         const d = await getDiagnostics();
+        if (!active) return;
         setDiags(d.map((x) => `[${x.store}] ${x.at.slice(11, 19)} ${x.summary}`));
-      })();
+      })().catch((e) => {
+        if (active) setDiags([e instanceof Error ? e.message : String(e)]);
+      });
+      return () => {
+        active = false;
+      };
     }, []),
   );
 
@@ -54,8 +62,8 @@ export function StatusScreen() {
       {diags.length === 0 ? (
         <Text style={styles.line}>{t.status.noDiagnostics}</Text>
       ) : (
-        diags.map((line) => (
-          <Text key={line} style={styles.diag}>
+        diags.map((line, i) => (
+          <Text key={`${i}-${line}`} style={styles.diag}>
             {line}
           </Text>
         ))

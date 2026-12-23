@@ -16,9 +16,15 @@ export type PackInfo = {
   shelfShowsPer100g?: boolean;
 };
 
-const GRAM_RE = /(\d+[.,]?\d*)\s*(?:г|g)\b/i;
-const KG_RE = /(\d+[.,]?\d*)\s*(?:кг|kg)\b/i;
-const PER_100_RE = /(?:за\s*)?100\s*(?:г|g)|\/\s*100\s*(?:г|g)|₴\s*\/\s*100/i;
+// `\b` is ASCII-only in JS regex — it never matches after Cyrillic «г», so use an explicit
+// "no letter follows" guard. `(?:^|[^\d.,])` stops «1100 г» from reading as «100 г».
+const NOT_LETTER = '(?![a-zа-яіїєґ])';
+const GRAM_RE = new RegExp(`(\\d+[.,]?\\d*)\\s*(?:г|g)${NOT_LETTER}`, 'i');
+const KG_RE = new RegExp(`(\\d+[.,]?\\d*)\\s*(?:кг|kg)${NOT_LETTER}`, 'i');
+const PER_100_RE = new RegExp(
+  `(?:^|[^\\d.,])(?:за\\s*)?100\\s*(?:г|g)${NOT_LETTER}|\\/\\s*100\\s*(?:г|g)|₴\\s*\\/\\s*100`,
+  'i',
+);
 
 export function parsePackInfo(
   name: string,
@@ -101,14 +107,4 @@ export function toPricePer100gCents(
 export function formatMoneyUah(cents: number | null | undefined): string {
   if (cents == null) return '—';
   return `${(cents / 100).toFixed(2)} ₴`;
-}
-
-/** Порівняльна ціна: для вагового завжди ₴/кг. */
-export function comparablePriceCents(
-  priceCents: number | null | undefined,
-  pricePerKgCents: number | null | undefined,
-  byWeight: boolean,
-): number | null {
-  if (byWeight && pricePerKgCents != null) return pricePerKgCents;
-  return priceCents ?? null;
 }

@@ -1,44 +1,40 @@
 import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { Button } from '../components/ui/Button';
+import { TextField } from '../components/ui/TextField';
+import { useAsyncAction } from '../hooks/useAsyncAction';
+import { afterStoreSync } from '../sync/receipts';
 import { t } from '../i18n/uk';
-import type { RootStackParamList } from '../navigation';
 import {
   completeSilpoLoginFromRedirectUrl,
   loginWithSilpoMcp,
   resetSilpoOAuthClient,
 } from '../silpo/mcpAuth';
 import { fetchAndStoreSilpoLoyaltyCard, syncSilpoOfflineOrders } from '../silpo/mcpClient';
-import { normalizeCardPayload, secrets } from '../storage/secrets';
+import { CARD_SOURCE_MANUAL, normalizeCardPayload, secrets } from '../storage/secrets';
 import { colors, radius, spacing, textStyles } from '../theme';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'SilpoSetup'>;
-
 async function afterLogin(): Promise<string> {
-  const card = await fetchAndStoreSilpoLoyaltyCard();
+  // Login already succeeded — a card-lookup failure must not block receipt sync.
+  let cardNote: string;
+  try {
+    cardNote = (await fetchAndStoreSilpoLoyaltyCard()).slice(0, 8);
+  } catch (e) {
+    cardNote = `— (${e instanceof Error ? e.message : String(e)})`;
+  }
   let syncNote = '';
   try {
-    const sync = await syncSilpoOfflineOrders();
+    const sync = afterStoreSync(await syncSilpoOfflineOrders());
     syncNote = t.silpoSetup.syncOk(sync.inserted);
   } catch (e) {
     syncNote = t.silpoSetup.syncLater(e instanceof Error ? e.message : String(e));
   }
-  return t.silpoSetup.afterLogin(card.slice(0, 8), syncNote);
+  return t.silpoSetup.afterLogin(cardNote, syncNote);
 }
 
-export function SilpoSetupScreen({ navigation }: Props) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+export function SilpoSetupScreen() {
+  const { busy, msg, setMsg, run } = useAsyncAction();
   const [manual, setManual] = useState('');
   const [redirectUrl, setRedirectUrl] = useState('');
   const [awaitingPaste, setAwaitingPaste] = useState(false);
@@ -67,69 +63,41 @@ export function SilpoSetupScreen({ navigation }: Props) {
         text: t.silpoSetup.openLogin,
         onPress: () => {
           void (async () => {
-            setBusy(true);
-            setMsg(null);
             setAwaitingPaste(true);
-            try {
+            const ok = await run(async () => {
               await loginWithSilpoMcp();
               setAwaitingPaste(false);
               setMsg(await afterLogin());
               await refreshStatus();
-            } catch (e) {
-              const text = e instanceof Error ? e.message : String(e);
-              setMsg(text);
-              setAwaitingPaste(true);
-            } finally {
-              setBusy(false);
-            }
+            });
+            if (!ok) setAwaitingPaste(true);
           })();
         },
       },
     ]);
   };
 
-  const finishFromUrl = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const finishFromUrl = () =>
+    run(async () => {
       await completeSilpoLoginFromRedirectUrl(redirectUrl);
       setAwaitingPaste(false);
       setMsg(await afterLogin());
       await refreshStatus();
       Alert.alert(t.stores.silpo, t.silpoSetup.loginDoneAlert);
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const refreshCard = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const refreshCard = () =>
+    run(async () => {
       const card = await fetchAndStoreSilpoLoyaltyCard();
       setMsg(t.silpoSetup.cardRefreshed(card.slice(0, 8)));
       await refreshStatus();
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const syncOnly = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      const sync = await syncSilpoOfflineOrders();
+  const syncOnly = () =>
+    run(async () => {
+      const sync = afterStoreSync(await syncSilpoOfflineOrders());
       setMsg(t.silpoSetup.synced(sync.inserted, sync.note ?? ''));
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const saveManual = async () => {
     const normalized = normalizeCardPayload(manual);
@@ -138,13 +106,15 @@ export function SilpoSetupScreen({ navigation }: Props) {
       return;
     }
     await secrets.setSilpoCardPayload(normalized);
+    await secrets.setSilpoCardSource(CARD_SOURCE_MANUAL);
     await refreshStatus();
-    navigation.goBack();
+    router.back();
   };
 
   const logout = async () => {
     await resetSilpoOAuthClient();
     await secrets.setSilpoCardPayload(null);
+    await secrets.setSilpoCardSource(null);
     setAwaitingPaste(false);
     setMsg(t.silpoSetup.loggedOut);
     await refreshStatus();
@@ -160,20 +130,25 @@ export function SilpoSetupScreen({ navigation }: Props) {
           <Text style={styles.statusDetail}>
             {hasCard ? t.silpoSetup.cardCached : t.silpoSetup.cardMissing}
           </Text>
-          <Pressable style={[styles.btn, busy && styles.disabled]} onPress={refreshCard} disabled={busy}>
-            {busy ? <ActivityIndicator color="#111" /> : <Text style={styles.btnText}>{t.silpoSetup.refreshCard}</Text>}
-          </Pressable>
-          <Pressable style={styles.secondary} onPress={syncOnly} disabled={busy}>
-            <Text style={styles.secondaryText}>{t.silpoSetup.syncReceipts}</Text>
-          </Pressable>
-          <Pressable onPress={() => setShowLoginForm((v) => !v)}>
-            <Text style={styles.link}>
-              {showLoginForm ? t.silpoSetup.hideRelogin : t.silpoSetup.showRelogin}
-            </Text>
-          </Pressable>
-          <Pressable onPress={logout}>
-            <Text style={styles.clear}>{t.silpoSetup.logout}</Text>
-          </Pressable>
+          <Button label={t.silpoSetup.refreshCard} color={colors.silpo} busy={busy} onPress={refreshCard} />
+          <Button
+            variant="secondary"
+            label={t.silpoSetup.syncReceipts}
+            disabled={busy}
+            onPress={syncOnly}
+          />
+          <Button
+            variant="link"
+            label={showLoginForm ? t.silpoSetup.hideRelogin : t.silpoSetup.showRelogin}
+            onPress={() => setShowLoginForm((v) => !v)}
+          />
+          <Button
+            variant="link"
+            label={t.silpoSetup.logout}
+            onPress={logout}
+            style={styles.clear}
+            textStyle={styles.clearText}
+          />
         </View>
       ) : (
         <Text style={styles.sub}>{t.silpoSetup.notLogged}</Text>
@@ -181,47 +156,41 @@ export function SilpoSetupScreen({ navigation }: Props) {
 
       {showLoginForm ? (
         <>
-          <Pressable style={[styles.btn, busy && styles.disabled]} onPress={login} disabled={busy}>
-            {busy ? <ActivityIndicator color="#111" /> : <Text style={styles.btnText}>{t.silpoSetup.login}</Text>}
-          </Pressable>
+          <Button label={t.silpoSetup.login} color={colors.silpo} busy={busy} onPress={login} />
 
           <View style={[styles.pasteBox, awaitingPaste && styles.pasteBoxActive]}>
             <Text style={styles.pasteTitle}>{t.silpoSetup.pasteTitle}</Text>
             <Text style={styles.or}>{t.silpoSetup.pasteHint}</Text>
-            <TextInput
+            <TextField
               style={styles.input}
               value={redirectUrl}
               onChangeText={setRedirectUrl}
               placeholder={t.silpoSetup.pastePlaceholder}
-              placeholderTextColor={colors.muted}
               autoCapitalize="none"
               autoCorrect={false}
               multiline
             />
-            <Pressable style={styles.btnSecondary} onPress={finishFromUrl} disabled={busy}>
-              {busy ? (
-                <ActivityIndicator color={colors.text} />
-              ) : (
-                <Text style={styles.secondaryText}>{t.silpoSetup.finishUrl}</Text>
-              )}
-            </Pressable>
+            <Button
+              variant="secondary"
+              label={t.silpoSetup.finishUrl}
+              busy={busy}
+              onPress={finishFromUrl}
+              style={styles.btnFilled}
+            />
           </View>
         </>
       ) : null}
 
       <Text style={styles.or}>{t.silpoSetup.manualTitle}</Text>
-      <TextInput
+      <TextField
         style={styles.input}
         value={manual}
         onChangeText={setManual}
         placeholder={t.silpoSetup.manualPlaceholder}
-        placeholderTextColor={colors.muted}
         autoCapitalize="none"
         autoCorrect={false}
       />
-      <Pressable style={styles.secondary} onPress={saveManual}>
-        <Text style={styles.secondaryText}>{t.silpoSetup.saveManual}</Text>
-      </Pressable>
+      <Button variant="secondary" label={t.silpoSetup.saveManual} onPress={saveManual} />
 
       {msg ? <Text style={styles.msg}>{msg}</Text> : null}
     </ScrollView>
@@ -243,21 +212,12 @@ const styles = StyleSheet.create({
   },
   statusOk: { color: colors.ok, fontWeight: '800', fontSize: 16, marginBottom: spacing.xs },
   statusDetail: { color: colors.muted, marginBottom: spacing.md, lineHeight: 18 },
-  btn: {
-    backgroundColor: colors.silpo,
-    borderRadius: radius.md,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  btnSecondary: {
+  btnFilled: {
     backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
+    borderWidth: 0,
     paddingVertical: 14,
-    alignItems: 'center',
+    marginBottom: 0,
   },
-  disabled: { opacity: 0.7 },
-  btnText: { color: '#111', fontWeight: '800' },
   pasteBox: {
     borderWidth: 1,
     borderColor: colors.border,
@@ -269,26 +229,8 @@ const styles = StyleSheet.create({
   pasteBoxActive: { borderColor: colors.silpo },
   pasteTitle: { color: colors.text, fontWeight: '700', marginBottom: 6 },
   or: { color: colors.muted, marginBottom: spacing.sm, fontSize: 12, lineHeight: 18 },
-  input: {
-    backgroundColor: colors.bg,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: 14,
-    color: colors.text,
-    marginBottom: 10,
-    minHeight: 48,
-  },
-  secondary: {
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  secondaryText: { color: colors.text, fontWeight: '600' },
-  link: { ...textStyles.link, textAlign: 'center', marginBottom: 10 },
-  clear: { color: colors.muted, textAlign: 'center', marginBottom: spacing.xs },
+  input: { backgroundColor: colors.bg, marginBottom: 10, minHeight: 48 },
+  clear: { marginBottom: spacing.xs },
+  clearText: { color: colors.muted, fontWeight: '400' },
   msg: { color: colors.warn, marginTop: spacing.sm, lineHeight: 18 },
 });

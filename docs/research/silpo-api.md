@@ -27,9 +27,14 @@ Also seen in community: `sf-ecom-api.silpo.ua`, `loyalty-platform-public-api.sil
 ## Spike checklist
 
 - [x] Confirm mobile-friendly OAuth entry (MCP DCR + PKCE)
-- [ ] Confirm till accepts rendered QR of loyalty payload (may be dynamic app QR)
+- [x] Static QR of the card number does NOT match the official app QR — the app QR is dynamic
+      (rotating, can carry payment). Do not try to reproduce it. The app now renders the card
+      number as a 1D barcode (EAN-13 if checksum valid, else CODE128), like the plastic card, which
+      the programme rules treat as equivalent; QR kept as fallback on the fullscreen view.
+- [ ] Confirm a Silpo till scans the rendered barcode
 - [ ] Confirm offline-orders without cart/timeslot; else document required context
 - [ ] Map exact loyalty_info field names from a live response into this file
+      (Status screen → diagnostics shows `loyalty: field=<name>` and a value-masked shape after each card refresh)
 - [ ] Alternate: guest JWT → `loyalty-platform-public-api.silpo.ua` cheque-headers (see community notes)
 
 ## Risks

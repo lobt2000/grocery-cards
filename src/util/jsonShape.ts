@@ -77,3 +77,22 @@ export function pickBestOrderArray(data: unknown): unknown[] {
   if (bestScore >= 1000) return best;
   return pickBestObjectArray(data);
 }
+
+/** First non-empty value stored under `key`, searching the whole tree depth-first. */
+export function deepFind(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== 'object') return undefined;
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const found = deepFind(item, key);
+      if (found != null && found !== '') return found;
+    }
+    return undefined;
+  }
+  const record = obj as Record<string, unknown>;
+  if (record[key] != null && record[key] !== '') return record[key];
+  for (const value of Object.values(record)) {
+    const found = deepFind(value, key);
+    if (found != null && found !== '') return found;
+  }
+  return undefined;
+}

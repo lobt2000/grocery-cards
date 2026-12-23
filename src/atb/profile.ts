@@ -1,6 +1,5 @@
 import { secrets } from '../storage/secrets';
-import { fetchWithTimeout } from '../util/fetchTimeout';
-import { getAtbBearer } from './auth';
+import { atbFetch, getAtbBearer } from './auth';
 
 const USER_PROFILE_URL = 'https://clientstorage.atbmarket.com/UserInfo';
 const WALLET_URL = 'https://wallet-prod.pc-service.ua';
@@ -40,19 +39,20 @@ function pickLoyaltyPayload(data: unknown): string | null {
 /**
  * Official till QR comes from wallet-prod pin API (rotating barcode).
  * Fallback: UserInfo fields, then keep any existing paste.
+ * `fresh` is false when the code is only the previously cached one.
  */
-export async function fetchAndStoreAtbLoyaltyCode(): Promise<string | null> {
-  const bearer = await getAtbBearer();
-  if (!bearer) return null;
-
+export async function fetchAtbLoyaltyCodeWithFreshness(): Promise<{
+  code: string | null;
+  fresh: boolean;
+}> {
+  if (!(await getAtbBearer())) return { code: null, fresh: false };
   try {
-    const res = await fetchWithTimeout(
+    const res = await atbFetch(
       `${WALLET_URL}/api/v1/Client/pin`,
       {
         method: 'GET',
         headers: {
           Accept: 'application/json, text/plain, */*',
-          Authorization: `Bearer ${bearer}`,
           'User-Agent': 'okhttp/4.9.2',
         },
       },
@@ -71,7 +71,7 @@ export async function fetchAndStoreAtbLoyaltyCode(): Promise<string | null> {
       if (typeof barcode === 'string' && barcode.trim().length >= 4) {
         const value = barcode.trim();
         await secrets.setAtbCardPayload(value);
-        return value;
+        return { code: value, fresh: true };
       }
     }
   } catch {
@@ -79,14 +79,11 @@ export async function fetchAndStoreAtbLoyaltyCode(): Promise<string | null> {
   }
 
   try {
-    const res = await fetchWithTimeout(
+    const res = await atbFetch(
       USER_PROFILE_URL,
       {
         method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${bearer}`,
-        },
+        headers: { Accept: 'application/json' },
       },
       8_000,
     );
@@ -101,12 +98,17 @@ export async function fetchAndStoreAtbLoyaltyCode(): Promise<string | null> {
       const payload = pickLoyaltyPayload(data);
       if (payload) {
         await secrets.setAtbCardPayload(payload);
-        return payload;
+        return { code: payload, fresh: true };
       }
     }
   } catch {
     // optional
   }
 
-  return secrets.getAtbCardPayload();
+  return { code: await secrets.getAtbCardPayload(), fresh: false };
+}
+
+/** Same lookup without the freshness flag (may return the cached code). */
+export async function fetchAndStoreAtbLoyaltyCode(): Promise<string | null> {
+  return (await fetchAtbLoyaltyCodeWithFreshness()).code;
 }

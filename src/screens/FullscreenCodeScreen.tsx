@@ -1,44 +1,62 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import QRCode from 'react-native-qrcode-svg';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Barcode } from '../components/Barcode';
+import { router, useLocalSearchParams } from 'expo-router';
 import { t } from '../i18n/uk';
-import type { RootStackParamList } from '../navigation';
 import { colors, spacing } from '../theme';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'Fullscreen'>;
-
-export function FullscreenCodeScreen({ navigation, route }: Props) {
-  const { store, payload } = route.params;
+export function FullscreenCodeScreen() {
+  const params = useLocalSearchParams<{ store?: string; payload?: string }>();
+  const store = params.store === 'atb' ? 'atb' : 'silpo';
+  const payload = params.payload ?? '';
   const accent = store === 'silpo' ? colors.silpo : colors.atb;
   const label = store === 'silpo' ? t.stores.silpo : t.stores.atb;
+  const { width } = useWindowDimensions();
+  const showBarcode = store === 'silpo';
 
   useEffect(() => {
+    // Window-level brightness: needs no permission (that's only for *system* brightness).
+    let cancelled = false;
     let previous: number | null = null;
     (async () => {
       try {
-        previous = await Brightness.getBrightnessAsync();
-        const { status } = await Brightness.requestPermissionsAsync();
-        if (status === 'granted') await Brightness.setBrightnessAsync(1);
+        if (Platform.OS !== 'android') previous = await Brightness.getBrightnessAsync();
+        if (!cancelled) await Brightness.setBrightnessAsync(1);
       } catch {
         // ignore — brightness is best-effort
       }
     })();
     return () => {
-      if (previous != null) {
-        void Brightness.setBrightnessAsync(previous);
-      }
+      cancelled = true;
+      // Android: drop the per-activity override (safe even if set() lands after this).
+      if (Platform.OS === 'android') void Brightness.restoreSystemBrightnessAsync().catch(() => {});
+      else if (previous != null) void Brightness.setBrightnessAsync(previous).catch(() => {});
     };
   }, []);
 
+  // Stale deep link / missing param — QR rendering throws on an empty value.
+  if (!payload) {
+    return (
+      <Pressable style={styles.root} onPress={() => router.back()}>
+        <Text style={styles.hint}>{t.fullscreen.empty}</Text>
+      </Pressable>
+    );
+  }
+
   return (
-    <Pressable style={styles.root} onPress={() => navigation.goBack()}>
+    <Pressable style={styles.root} onPress={() => router.back()}>
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
+      {showBarcode ? (
+        <View style={styles.barcode}>
+          <Barcode value={payload} width={Math.min(width - 32, 420)} height={140} />
+        </View>
+      ) : null}
       <View style={styles.qr}>
-        <QRCode value={payload} size={280} backgroundColor="#fff" color="#111" />
+        <QRCode value={payload} size={showBarcode ? 180 : 280} backgroundColor="#fff" color="#111" />
       </View>
-      <Text style={styles.payload}>{payload}</Text>
+      {showBarcode ? null : <Text style={styles.payload}>{payload}</Text>}
       <Text style={styles.hint}>
         {store === 'atb' ? t.fullscreen.atbHint : t.fullscreen.silpoHint}
       </Text>
@@ -55,6 +73,7 @@ const styles = StyleSheet.create({
     padding: spacing.xxl,
   },
   label: { fontSize: 22, fontWeight: '800', marginBottom: spacing.xl },
+  barcode: { marginBottom: spacing.xl },
   qr: { padding: spacing.md, backgroundColor: '#fff' },
   payload: {
     marginTop: spacing.lg,

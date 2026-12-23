@@ -1,5 +1,4 @@
-import { fetchWithTimeout } from '../util/fetchTimeout';
-import { getAtbBearer } from './auth';
+import { atbFetch } from './auth';
 
 const ORDERS_API = 'https://api.zakaz.atbmarket.com/api/v3';
 const DEFAULT_TESTZONE_TOKEN = 'VF63PZSVqnKypU';
@@ -13,20 +12,16 @@ export type AtbProposalItem = {
 };
 
 export async function fetchAtbProposals(shopId?: number): Promise<AtbProposalItem[]> {
-  const bearer = await getAtbBearer();
-  if (!bearer) throw new Error('ATB not logged in');
-
   // Catalog promos endpoint (shop-scoped). Without shopId try bare call.
   const url = new URL(`${ORDERS_API}/promo/actions`);
   if (shopId != null) url.searchParams.set('shopId', String(shopId));
 
-  const res = await fetchWithTimeout(
+  const res = await atbFetch(
     url.toString(),
     {
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${bearer}`,
         testzonetoken: DEFAULT_TESTZONE_TOKEN,
         ...(shopId != null ? { 'Shop-ID': String(shopId) } : {}),
       },

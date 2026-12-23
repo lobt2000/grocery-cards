@@ -1,33 +1,48 @@
 # grocery-cards
 
-Personal Android (Expo) wallet for **Silpo** + **ATB** loyalty codes at the till, with on-device SQLite ready for purchase history once APIs work.
+Personal Android (Expo) wallet for **Silpo** + **ATB** loyalty codes at the till, with on-device SQLite purchase history, sale matching and insights.
 
 Sideload only — not for Play Store.
 
-## v1
+## Features
 
-- Home: Silpo + ATB QR cards (fullscreen + brightness)
-- Silpo: official MCP OAuth (PKCE) → loyalty card payload → optional offline-order sync
-- ATB: paste loyalty code (API research in `docs/research/atb-api.md`)
-- SQLite: `receipts` / `receipt_items` / `sync_state` for later “often buy ↔ promo” algorithm
+- **Cards**: Silpo card number as a 1D barcode (EAN-13 / CODE128, like the plastic card — the official app's QR is dynamic and is intentionally not reproduced), ATB QR; fullscreen + max brightness
+- **Silpo**: official MCP OAuth (PKCE, token refresh) → loyalty card → online/offline order sync
+- **ATB**: SMS login → loyalty code + e-receipts
+- **Receipts**: SQLite history (`receipts` / `receipt_items`, versioned migrations via `PRAGMA user_version`)
+- **Proposals**: often-bought items matched to current sales in both stores (parsed names: type, fat %, size, brand; IDF-Jaccard + trigram ranking; ✓/✗ feedback stored in `product_links`)
+- **Insights**: running-low predictions (median purchase interval), monthly spend, personal inflation, Silpo-vs-ATB basket
+- **Sale notifications**: local only (`expo-notifications` + `expo-background-task`), immediate + morning digest
+
+## Structure
+
+- `src/app/` — Expo Router routes only (thin re-exports); `_layout.tsx` files define navigators
+- `src/screens/`, `src/components/`, `src/hooks/` — UI
+- `src/silpo/`, `src/atb/` — store APIs; `src/sync/` — sync + sale matching; `src/db/` — SQLite
+- `src/notifications/` — sale notifications (background task registered from `index.ts`)
+- `tests/` — pure-logic tests (`node:test` via `tsx`)
 
 ## Run
 
 ```bash
 npm install
 npx expo start
+npm test             # unit tests
+npx tsc --noEmit     # typecheck
+npx expo lint
 ```
 
-Dev build / APK:
+Notifications and background tasks need a dev build / APK (not Expo Go):
 
 ```bash
 npx expo run:android
 # or
-npx eas build -p android --profile preview
+npx eas-cli@latest build -p android --profile preview
 ```
 
 ## Docs
 
 - Design: `docs/superpowers/specs/2026-12-07-grocery-cards-design.md`
+- Sale notifications: `docs/superpowers/specs/2026-12-08-sale-notifications-design.md`
 - Silpo research: `docs/research/silpo-api.md`
 - ATB research: `docs/research/atb-api.md`

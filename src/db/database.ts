@@ -1,53 +1,59 @@
 import * as SQLite from 'expo-sqlite';
+import { Platform } from 'react-native';
+import { createSerialQueue } from '../util/singleFlight';
+import { migrate } from './migrations';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 export async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
-    dbPromise = (async () => {
+    const opening = (async () => {
       const db = await SQLite.openDatabaseAsync('grocery-cards.db');
       await db.execAsync(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE IF NOT EXISTS receipts (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          store TEXT NOT NULL CHECK (store IN ('silpo', 'atb')),
-          external_id TEXT NOT NULL,
-          bought_at TEXT,
-          total_cents INTEGER,
-          raw_json TEXT,
-          UNIQUE(store, external_id)
-        );
-        CREATE TABLE IF NOT EXISTS receipt_items (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
-          name TEXT NOT NULL,
-          qty REAL,
-          unit_price_cents INTEGER,
-          product_key TEXT
-        );
-        CREATE TABLE IF NOT EXISTS sync_state (
-          store TEXT PRIMARY KEY CHECK (store IN ('silpo', 'atb')),
-          cursor TEXT,
-          last_ok_at TEXT,
-          last_error TEXT
-        );
-        CREATE TABLE IF NOT EXISTS item_stats (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          norm_name TEXT NOT NULL UNIQUE,
-          display_name TEXT NOT NULL,
-          buy_count INTEGER NOT NULL DEFAULT 0,
-          receipt_count INTEGER NOT NULL DEFAULT 0,
-          last_bought_at TEXT,
-          last_price_cents INTEGER,
-          silpo_count INTEGER NOT NULL DEFAULT 0,
-          atb_count INTEGER NOT NULL DEFAULT 0,
-          product_key TEXT
-        );
+        PRAGMA foreign_keys = ON;
       `);
+      await migrate(db, Platform.OS === 'web');
       return db;
     })();
+    // Don't cache a failed open forever — let the next call retry.
+    opening.catch(() => {
+      if (dbPromise === opening) dbPromise = null;
+    });
+    dbPromise = opening;
   }
   return dbPromise;
+}
+
+/**
+ * Serializes database writes. An exclusive transaction runs on its own connection, so a
+ * write issued elsewhere while it is open fails with "database is locked". Not re-entrant.
+ */
+export const withWriteLock = createSerialQueue();
+
+/**
+ * Run `task` in an exclusive transaction; every query inside must use `txn`.
+ * Make the first statement a write so the transaction cannot hold a stale read snapshot.
+ * `PRAGMA foreign_keys` is off on the transaction's connection, so don't rely on cascades here.
+ */
+export function withWriteTransaction<T>(
+  task: (txn: SQLite.SQLiteDatabase) => Promise<T>,
+): Promise<T> {
+  return withWriteLock(async () => {
+    const db = await getDb();
+    let result!: T;
+    if (Platform.OS === 'web') {
+      await db.withTransactionAsync(async () => {
+        result = await task(db);
+      });
+    } else {
+      await db.withExclusiveTransactionAsync(async (txn) => {
+        await txn.execAsync('PRAGMA busy_timeout = 2000');
+        result = await task(txn);
+      });
+    }
+    return result;
+  });
 }
 
 export type StoreId = 'silpo' | 'atb';
@@ -58,107 +64,105 @@ export type ReceiptInput = {
   boughtAt?: string | null;
   totalCents?: number | null;
   rawJson?: string | null;
-  items?: Array<{
+  items?: {
     name: string;
     qty?: number | null;
     unitPriceCents?: number | null;
     productKey?: string | null;
-  }>;
+  }[];
 };
 
-/** Insert or refresh a receipt. Returns true when a new row was inserted. */
-export async function upsertReceipt(input: ReceiptInput): Promise<boolean> {
-  const db = await getDb();
-  const existing = await db.getFirstAsync<{ id: number }>(
-    `SELECT id FROM receipts WHERE store = ? AND external_id = ?`,
-    input.store,
-    input.externalId,
-  );
-
-  if (existing) {
-    // Fast re-sync: keep existing line items if present (biggest sync cost).
-    const itemCount = await db.getFirstAsync<{ c: number }>(
-      `SELECT COUNT(*) as c FROM receipt_items WHERE receipt_id = ?`,
-      existing.id,
-    );
-    const hasItems = (itemCount?.c ?? 0) > 0;
-
-    await db.runAsync(
-      `UPDATE receipts SET bought_at = ?, total_cents = ?, raw_json = ? WHERE id = ?`,
-      input.boughtAt ?? null,
-      input.totalCents ?? null,
-      input.rawJson ?? null,
-      existing.id,
-    );
-
-    if (input.items?.length && !hasItems) {
-      for (const item of input.items) {
-        await db.runAsync(
-          `INSERT INTO receipt_items (receipt_id, name, qty, unit_price_cents, product_key)
-           VALUES (?, ?, ?, ?, ?)`,
-          existing.id,
-          item.name,
-          item.qty ?? null,
-          item.unitPriceCents ?? null,
-          item.productKey ?? null,
-        );
-      }
-    }
-    return false;
-  }
-
-  const result = await db.runAsync(
+async function writeReceipt(txn: SQLite.SQLiteDatabase, input: ReceiptInput): Promise<boolean> {
+  const values = [input.boughtAt ?? null, input.totalCents ?? null, input.rawJson ?? null];
+  const insert = await txn.runAsync(
     `INSERT INTO receipts (store, external_id, bought_at, total_cents, raw_json)
-     VALUES (?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(store, external_id) DO NOTHING`,
     input.store,
     input.externalId,
-    input.boughtAt ?? null,
-    input.totalCents ?? null,
-    input.rawJson ?? null,
+    ...values,
   );
-  if (result.changes === 0) return false;
-
-  const row = await db.getFirstAsync<{ id: number }>(
-    `SELECT id FROM receipts WHERE store = ? AND external_id = ?`,
-    input.store,
-    input.externalId,
-  );
-  if (!row || !input.items?.length) return true;
-
-  for (const item of input.items) {
-    await db.runAsync(
-      `INSERT INTO receipt_items (receipt_id, name, qty, unit_price_cents, product_key)
-       VALUES (?, ?, ?, ?, ?)`,
-      row.id,
-      item.name,
-      item.qty ?? null,
-      item.unitPriceCents ?? null,
-      item.productKey ?? null,
+  const inserted = insert.changes > 0;
+  if (!inserted) {
+    await txn.runAsync(
+      `UPDATE receipts SET bought_at = ?, total_cents = ?, raw_json = ?
+       WHERE store = ? AND external_id = ?`,
+      ...values,
+      input.store,
+      input.externalId,
     );
   }
-  return true;
+
+  const items = input.items;
+  if (!items?.length) return inserted;
+
+  const row = await txn.getFirstAsync<{ id: number; c: number }>(
+    `SELECT r.id, (SELECT COUNT(*) FROM receipt_items i WHERE i.receipt_id = r.id) AS c
+     FROM receipts r WHERE r.store = ? AND r.external_id = ?`,
+    input.store,
+    input.externalId,
+  );
+  // Keep complete line items on re-sync (biggest sync cost); refill empty or partial ones.
+  if (!row || row.c >= items.length) return inserted;
+
+  if (row.c > 0) await txn.runAsync(`DELETE FROM receipt_items WHERE receipt_id = ?`, row.id);
+  const statement = await txn.prepareAsync(
+    `INSERT INTO receipt_items (receipt_id, name, qty, unit_price_cents, product_key)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  try {
+    for (const item of items) {
+      await statement.executeAsync(
+        row.id,
+        item.name,
+        item.qty ?? null,
+        item.unitPriceCents ?? null,
+        item.productKey ?? null,
+      );
+    }
+  } finally {
+    await statement.finalizeAsync();
+  }
+  return inserted;
 }
 
-export async function setSyncState(
+/** Insert or refresh a receipt. Returns true when a new row was inserted. */
+export function upsertReceipt(input: ReceiptInput): Promise<boolean> {
+  return withWriteTransaction((txn) => writeReceipt(txn, input));
+}
+
+/** Bulk `upsertReceipt` in one all-or-nothing transaction; result[i] is true if inputs[i] was new. */
+export async function upsertReceipts(inputs: ReceiptInput[]): Promise<boolean[]> {
+  if (!inputs.length) return [];
+  return withWriteTransaction(async (txn) => {
+    const inserted: boolean[] = [];
+    for (const input of inputs) inserted.push(await writeReceipt(txn, input));
+    return inserted;
+  });
+}
+
+export function setSyncState(
   store: StoreId,
   patch: { cursor?: string | null; lastOkAt?: string | null; lastError?: string | null },
 ): Promise<void> {
-  const db = await getDb();
-  const existing = await db.getFirstAsync<{ cursor: string | null; last_ok_at: string | null; last_error: string | null }>(
-    `SELECT cursor, last_ok_at, last_error FROM sync_state WHERE store = ?`,
-    store,
-  );
-  await db.runAsync(
-    `INSERT INTO sync_state (store, cursor, last_ok_at, last_error) VALUES (?, ?, ?, ?)
-     ON CONFLICT(store) DO UPDATE SET
-       cursor = excluded.cursor,
-       last_ok_at = excluded.last_ok_at,
-       last_error = excluded.last_error`,
-    store,
-    patch.cursor !== undefined ? patch.cursor : existing?.cursor ?? null,
-    patch.lastOkAt !== undefined ? patch.lastOkAt : existing?.last_ok_at ?? null,
-    patch.lastError !== undefined ? patch.lastError : existing?.last_error ?? null,
-  );
+  return withWriteLock(async () => {
+    const db = await getDb();
+    const existing = await db.getFirstAsync<{ cursor: string | null; last_ok_at: string | null; last_error: string | null }>(
+      `SELECT cursor, last_ok_at, last_error FROM sync_state WHERE store = ?`,
+      store,
+    );
+    await db.runAsync(
+      `INSERT INTO sync_state (store, cursor, last_ok_at, last_error) VALUES (?, ?, ?, ?)
+       ON CONFLICT(store) DO UPDATE SET
+         cursor = excluded.cursor,
+         last_ok_at = excluded.last_ok_at,
+         last_error = excluded.last_error`,
+      store,
+      patch.cursor !== undefined ? patch.cursor : existing?.cursor ?? null,
+      patch.lastOkAt !== undefined ? patch.lastOkAt : existing?.last_ok_at ?? null,
+      patch.lastError !== undefined ? patch.lastError : existing?.last_error ?? null,
+    );
+  });
 }
 
 export async function getSyncState(store: StoreId) {

@@ -1,138 +1,50 @@
-import { getValidAccessToken } from './mcpAuth';
-import { secrets } from '../storage/secrets';
-import { setSyncState, upsertReceipt, type ReceiptInput } from '../db/database';
+import { CARD_SOURCE_API, secrets } from '../storage/secrets';
+import { pickCardPayload } from './cardPicker';
+import { setSyncState, upsertReceipts, type ReceiptInput } from '../db/database';
 import { appendDiagnostic } from '../sync/diagnostics';
-import { fetchWithTimeout } from '../util/fetchTimeout';
+import { createAttemptTracker, isAuthError } from '../util/http';
 import { pickBestObjectArray, pickBestOrderArray, summarizeShape } from '../util/jsonShape';
 import { toCents } from '../util/money';
+import { clearSilpoContextCache, resolveSilpoContext } from './context';
+import { mcpCall } from './rpc';
 
-const MCP_URL = 'https://mcp.silpo.ua/mcp';
+export { pickCardPayload } from './cardPicker';
 
-type JsonRpcResult = {
-  result?: {
-    content?: Array<{ type: string; text?: string }>;
-    structuredContent?: unknown;
-    isError?: boolean;
-  };
-  error?: { message?: string; code?: number };
-};
-
-type OfflineContext = {
-  branchId: string;
-  deliveryType: string;
-  timeslotStart: string;
-  timeslotEnd: string;
-};
-
-async function mcpCall(toolName: string, args: Record<string, unknown> = {}): Promise<unknown> {
-  const token = await getValidAccessToken();
-  if (!token) throw new Error('Silpo not logged in');
-
-  const res = await fetchWithTimeout(
-    MCP_URL,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: Date.now(),
-        method: 'tools/call',
-        params: { name: toolName, arguments: args },
-      }),
-    },
-    15_000,
-  );
-
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`MCP ${toolName} HTTP ${res.status}: ${body.slice(0, 240)}`);
+/** Shape of the loyalty response with values masked — safe to keep in diagnostics. */
+function redactShape(obj: unknown, depth = 0): unknown {
+  if (depth > 4) return '…';
+  if (Array.isArray(obj)) return obj.slice(0, 2).map((x) => redactShape(x, depth + 1));
+  if (obj && typeof obj === 'object') {
+    return Object.fromEntries(
+      Object.entries(obj as Record<string, unknown>).map(([k, v]) => [k, redactShape(v, depth + 1)]),
+    );
   }
-
-  const json = (await res.json()) as JsonRpcResult;
-  if (json.error) throw new Error(json.error.message ?? `MCP error ${json.error.code}`);
-  if (json.result?.isError) {
-    const text = json.result?.content?.find((c) => c.type === 'text')?.text;
-    throw new Error(text ?? `MCP tool ${toolName} returned isError`);
-  }
-
-  if (json.result?.structuredContent != null) return json.result.structuredContent;
-
-  const text = json.result?.content?.find((c) => c.type === 'text')?.text;
-  if (text) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
-    }
-  }
-  return json.result ?? null;
-}
-
-function deepFind(obj: unknown, key: string): unknown {
-  if (!obj || typeof obj !== 'object') return undefined;
-  if (Array.isArray(obj)) {
-    for (const item of obj) {
-      const found = deepFind(item, key);
-      if (found != null && found !== '') return found;
-    }
-    return undefined;
-  }
-  const record = obj as Record<string, unknown>;
-  if (record[key] != null && record[key] !== '') return record[key];
-  for (const value of Object.values(record)) {
-    const found = deepFind(value, key);
-    if (found != null && found !== '') return found;
-  }
-  return undefined;
-}
-
-function pickCardPayload(loyalty: unknown): string | null {
-  if (!loyalty || typeof loyalty !== 'object') return null;
-  const o = loyalty as Record<string, unknown>;
-  const candidates = [
-    o.cardNumber,
-    o.card_number,
-    o.barcode,
-    o.qr,
-    o.qrCode,
-    o.rawQr,
-    o.raw_qr,
-    o.number,
-    o.loyaltyCardNumber,
-    o.memberId,
-    o.personId,
-  ];
-  for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim();
-    if (typeof c === 'number') return String(c);
-  }
-  for (const key of Object.keys(o)) {
-    const v = o[key];
-    if (v && typeof v === 'object') {
-      const nested = pickCardPayload(v);
-      if (nested) return nested;
-    }
-  }
-  return null;
+  if (typeof obj === 'string') return `str(${obj.length})`;
+  return typeof obj;
 }
 
 export async function fetchAndStoreSilpoLoyaltyCard(): Promise<string> {
   const data = await mcpCall('silpo_get_loyalty_info');
-  const payload = pickCardPayload(data);
-  if (!payload) {
-    await secrets.setSilpoCardPayload(null);
+  const picked = pickCardPayload(data);
+  await appendDiagnostic({
+    store: 'silpo',
+    at: new Date().toISOString(),
+    summary: picked
+      ? `loyalty: field=${picked.field} len=${picked.value.length}`
+      : 'loyalty: no card field found',
+    sample: JSON.stringify(redactShape(data)).slice(0, 500),
+  });
+  if (!picked) {
+    // Keep a previously working (e.g. manually entered) code rather than wiping it.
     throw new Error(
       `Loyalty info returned but no card/QR field found. Raw keys: ${
         data && typeof data === 'object' ? Object.keys(data as object).join(', ') : typeof data
       }`,
     );
   }
-  await secrets.setSilpoCardPayload(payload);
-  return payload;
+  await secrets.setSilpoCardPayload(picked.value);
+  await secrets.setSilpoCardSource(CARD_SOURCE_API);
+  return picked.value;
 }
 
 /** Prefer top-level `orders` (MCP offline/online shape) over nested product lines. */
@@ -218,18 +130,18 @@ async function ingestOrders(
   opts?: { quiet?: boolean },
 ): Promise<{ inserted: number; candidates: number; unmapped: number; dup: number }> {
   const orders = extractOrders(data);
-  let inserted = 0;
+  const receipts: ReceiptInput[] = [];
   let unmapped = 0;
-  let dup = 0;
   for (const order of orders) {
     const mapped = mapOrderLike(order);
     if (!mapped) {
       unmapped += 1;
       continue;
     }
-    if (await upsertReceipt(mapped)) inserted += 1;
-    else dup += 1;
+    receipts.push(mapped);
   }
+  const inserted = (await upsertReceipts(receipts)).filter(Boolean).length;
+  const dup = receipts.length - inserted;
   if (!opts?.quiet) {
     await appendDiagnostic({
       store: 'silpo',
@@ -241,113 +153,8 @@ async function ingestOrders(
   return { inserted, candidates: orders.length, unmapped, dup };
 }
 
-/** Reuse across syncs in this session — resolving context is several MCP round-trips. */
-let cachedOfflineContext: OfflineContext | null = null;
-
 const SILPO_OFFLINE_PAGE = 20;
 const SILPO_OFFLINE_MAX_PAGES = 3;
-
-/**
- * Offline orders need branchId + deliveryType + timeslot window.
- * A real cart is optional — any pickup branch + SelfPickup + future slot works
- * (verified by ha-silpo / silpo-agent). Do NOT send shoppingCartId to the tool.
- */
-async function resolveOfflineContext(): Promise<OfflineContext> {
-  if (cachedOfflineContext) return cachedOfflineContext;
-
-  // 1) Try existing cart context
-  try {
-    const mine = (await mcpCall('silpo_get_my_shopping_cart')) as Record<string, unknown> | null;
-    const shoppingCartId = String(mine?.shoppingCartId ?? deepFind(mine, 'shoppingCartId') ?? '');
-    if (shoppingCartId && shoppingCartId !== 'undefined') {
-      const cartResp = await mcpCall('silpo_get_shopping_cart_by_id', { shoppingCartId });
-      const branchId = deepFind(cartResp, 'branchId');
-      const deliveryType = deepFind(cartResp, 'deliveryType');
-      const timeslot = (deepFind(cartResp, 'timeslot') ?? deepFind(cartResp, 'timeSlot')) as
-        | Record<string, unknown>
-        | undefined;
-      let timeslotStart = timeslot?.start ?? timeslot?.from ?? deepFind(cartResp, 'timeslotStart');
-      let timeslotEnd = timeslot?.end ?? timeslot?.to ?? deepFind(cartResp, 'timeslotEnd');
-
-      if (branchId && deliveryType) {
-        try {
-          const slots = await mcpCall('silpo_get_time_slots', {
-            branchId,
-            deliveryType,
-            ...(shoppingCartId ? { shoppingCartId } : {}),
-          });
-          const list = pickBestObjectArray(slots);
-          const available = list.find(
-            (s) => s && typeof s === 'object' && (s as { available?: boolean }).available !== false,
-          ) as Record<string, unknown> | undefined;
-          if (available) {
-            timeslotStart = available.timeslotStart ?? available.start ?? timeslotStart;
-            timeslotEnd = available.timeslotEnd ?? available.end ?? timeslotEnd;
-          }
-        } catch {
-          // keep cart slot / fall through to synthetic
-        }
-      }
-
-      if (branchId && deliveryType && timeslotStart && timeslotEnd) {
-        cachedOfflineContext = {
-          branchId: String(branchId),
-          deliveryType: String(deliveryType),
-          timeslotStart: String(timeslotStart),
-          timeslotEnd: String(timeslotEnd),
-        };
-        return cachedOfflineContext;
-      }
-    }
-  } catch {
-    // fall through
-  }
-
-  // 2) Fallback: any pickup branch + SelfPickup + synthetic future slot
-  const branches = await mcpCall('silpo_list_branches', { hasPickup: true, limit: 5 });
-  const list =
-    branches && typeof branches === 'object' && Array.isArray((branches as { branches?: unknown[] }).branches)
-      ? ((branches as { branches: unknown[] }).branches as Record<string, unknown>[])
-      : (pickBestObjectArray(branches) as Record<string, unknown>[]);
-  const branch = list[0];
-  if (!branch) throw new Error('No Silpo pickup branches — cannot build offline-order context');
-
-  const branchId = String(branch.branchId ?? branch.id ?? '');
-  if (!branchId) throw new Error('Pickup branch missing id');
-
-  const start = new Date();
-  start.setUTCDate(start.getUTCDate() + 1);
-  start.setUTCHours(10, 0, 0, 0);
-  const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-
-  // Prefer a real slot when available
-  let timeslotStart = start.toISOString();
-  let timeslotEnd = end.toISOString();
-  try {
-    const slots = await mcpCall('silpo_get_time_slots', {
-      branchId,
-      deliveryType: 'SelfPickup',
-    });
-    const slotList = pickBestObjectArray(slots);
-    const available = slotList.find(
-      (s) => s && typeof s === 'object' && (s as { available?: boolean }).available !== false,
-    ) as Record<string, unknown> | undefined;
-    if (available?.start || available?.timeslotStart) {
-      timeslotStart = String(available.timeslotStart ?? available.start);
-      timeslotEnd = String(available.timeslotEnd ?? available.end ?? timeslotEnd);
-    }
-  } catch {
-    // synthetic OK
-  }
-
-  cachedOfflineContext = {
-    branchId,
-    deliveryType: 'SelfPickup',
-    timeslotStart,
-    timeslotEnd,
-  };
-  return cachedOfflineContext;
-}
 
 export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note?: string }> {
   try {
@@ -355,20 +162,23 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
     let unmapped = 0;
     let dup = 0;
     const notes: string[] = [];
+    const attempts = createAttemptTracker();
 
     try {
       const online = await mcpCall('silpo_get_my_online_orders', { limit: 20, offset: 0 });
       const r = await ingestOrders(online, 'online_orders');
+      attempts.ok();
       inserted += r.inserted;
       unmapped += r.unmapped;
       dup += r.dup;
       notes.push(`online +${r.inserted}/${r.candidates} unmapped=${r.unmapped} dup=${r.dup}`);
     } catch (e) {
-      notes.push(`online:${e instanceof Error ? e.message : String(e)}`);
+      if (isAuthError(e)) throw e;
+      notes.push(attempts.fail('online', e));
     }
 
     try {
-      const ctx = await resolveOfflineContext();
+      const ctx = await resolveSilpoContext(mcpCall);
       notes.push(`ctx ${ctx.deliveryType}@${ctx.branchId.slice(0, 8)}`);
 
       for (let page = 0; page < SILPO_OFFLINE_MAX_PAGES; page += 1) {
@@ -379,6 +189,7 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
           offset,
         });
         const r = await ingestOrders(offline, `offline_offset_${offset}`, { quiet: page > 0 });
+        attempts.ok();
         inserted += r.inserted;
         unmapped += r.unmapped;
         dup += r.dup;
@@ -393,9 +204,12 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
         if (Number.isFinite(metaTotal) && offset + SILPO_OFFLINE_PAGE >= metaTotal) break;
       }
     } catch (e) {
-      cachedOfflineContext = null;
-      notes.push(`offline:${e instanceof Error ? e.message : String(e)}`);
+      clearSilpoContextCache();
+      if (isAuthError(e)) throw e;
+      notes.push(attempts.fail('offline', e));
     }
+
+    attempts.assertAnySucceeded();
 
     await setSyncState('silpo', {
       lastOkAt: new Date().toISOString(),

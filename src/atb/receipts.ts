@@ -1,10 +1,10 @@
-import { setSyncState, upsertReceipt, type ReceiptInput } from '../db/database';
+import { setSyncState, upsertReceipts, type ReceiptInput } from '../db/database';
 import { secrets } from '../storage/secrets';
 import { appendDiagnostic } from '../sync/diagnostics';
-import { fetchWithTimeout } from '../util/fetchTimeout';
+import { createAttemptTracker } from '../util/http';
 import { summarizeShape } from '../util/jsonShape';
 import { toCents } from '../util/money';
-import { getAtbBearer } from './auth';
+import { atbFetch, getAtbBearer } from './auth';
 
 /** Keep sync snappy — ~90 recent e-receipts is enough for often-buy. */
 const ATB_PAGE_SIZE = 30;
@@ -175,18 +175,16 @@ function mapReceipt(row: unknown): ReceiptInput | null {
 
 async function fetchGetReceipts(
   clientId: string,
-  bearer: string,
   limit: number,
   offset: number,
 ): Promise<unknown> {
-  const res = await fetchWithTimeout(
+  const res = await atbFetch(
     `${CHECKS_API_URL}/getReceipts`,
     {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${bearer}`,
         'User-Agent': 'okhttp/4.9.2',
       },
       body: JSON.stringify({
@@ -212,14 +210,13 @@ async function fetchGetReceipts(
   return data;
 }
 
-async function fetchCompletedOrders(bearer: string): Promise<unknown> {
-  const res = await fetchWithTimeout(
+async function fetchCompletedOrders(): Promise<unknown> {
+  const res = await atbFetch(
     `${ORDERS_API}/orders/completed`,
     {
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${bearer}`,
         testzonetoken: DEFAULT_TESTZONE_TOKEN,
       },
     },
@@ -256,28 +253,22 @@ async function resolveClientIds(): Promise<string[]> {
     add(phone);
   }
 
-  const bearer = await getAtbBearer();
-  if (bearer) {
-    try {
-      const res = await fetchWithTimeout(
-        USER_PROFILE_URL,
-        {
-          method: 'GET',
-          headers: { Accept: 'application/json', Authorization: `Bearer ${bearer}` },
-        },
-        8_000,
-      );
-      if (res.ok) {
-        const data = (await res.json()) as Record<string, unknown>;
-        for (const key of ['phone', 'phoneNumber', 'mobile', 'clientId', 'id']) {
-          const v = data[key];
-          if (typeof v === 'string') add(v);
-          if (typeof v === 'number') add(String(v));
-        }
+  try {
+    const res = await atbFetch(
+      USER_PROFILE_URL,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      8_000,
+    );
+    if (res.ok) {
+      const data = (await res.json()) as Record<string, unknown>;
+      for (const key of ['phone', 'phoneNumber', 'mobile', 'clientId', 'id']) {
+        const v = data[key];
+        if (typeof v === 'string') add(v);
+        if (typeof v === 'number') add(String(v));
       }
-    } catch {
-      // optional
     }
+  } catch {
+    // optional
   }
 
   return ordered;
@@ -286,8 +277,7 @@ async function resolveClientIds(): Promise<string[]> {
 export async function syncAtbReceipts(
   limit = ATB_PAGE_SIZE,
 ): Promise<{ inserted: number; updated: number; fetched: number; note?: string }> {
-  const bearer = await getAtbBearer();
-  if (!bearer) throw new Error('ATB not logged in');
+  if (!(await getAtbBearer())) throw new Error('ATB not logged in');
 
   const clientIds = await resolveClientIds();
   if (!clientIds.length) throw new Error('ATB phone missing — log in again');
@@ -297,6 +287,7 @@ export async function syncAtbReceipts(
     let updated = 0;
     let fetched = 0;
     const notes: string[] = [];
+    const attempts = createAttemptTracker();
 
     for (const clientId of clientIds) {
       try {
@@ -305,7 +296,7 @@ export async function syncAtbReceipts(
         let localUpdate = 0;
         let unmapped = 0;
         for (let page = 1; page <= ATB_MAX_PAGES; page += 1) {
-          const data = await fetchGetReceipts(clientId, bearer, limit, page);
+          const data = await fetchGetReceipts(clientId, limit, page);
           const rows = extractReceiptRows(data);
           if (page === 1) {
             const sample = rows[0];
@@ -322,13 +313,14 @@ export async function syncAtbReceipts(
           }
           if (!rows.length) break;
           localFetch += rows.length;
+          const receipts: ReceiptInput[] = [];
           for (const row of rows) {
             const mapped = mapReceipt(row);
-            if (!mapped) {
-              unmapped += 1;
-              continue;
-            }
-            if (await upsertReceipt(mapped)) {
+            if (mapped) receipts.push(mapped);
+            else unmapped += 1;
+          }
+          for (const isNew of await upsertReceipts(receipts)) {
+            if (isNew) {
               inserted += 1;
               localInsert += 1;
             } else {
@@ -338,20 +330,21 @@ export async function syncAtbReceipts(
           }
           if (rows.length < limit) break;
         }
+        attempts.ok();
         fetched += localFetch;
         notes.push(
           `receipts: rows=${localFetch} +${localInsert} upd=${localUpdate} unmapped=${unmapped}`,
         );
         if (localFetch > 0) break;
       } catch (e) {
-        notes.push(`receipts(${clientId.slice(0, 6)}…): ${e instanceof Error ? e.message : String(e)}`);
+        notes.push(attempts.fail(`receipts(${clientId.slice(0, 6)}…)`, e));
       }
     }
 
     // Online orders only as fallback when e-receipts returned nothing
     if (fetched === 0) {
       try {
-        const orders = await fetchCompletedOrders(bearer);
+        const orders = await fetchCompletedOrders();
         const root = asRecord(orders);
         const rows = Array.isArray(orders)
           ? orders
@@ -362,11 +355,15 @@ export async function syncAtbReceipts(
               : extractReceiptRows(orders);
         let localInsert = 0;
         let localUpdate = 0;
+        const receipts: ReceiptInput[] = [];
         for (const row of rows) {
           const mapped = mapGenericReceipt(row) ?? mapReceipt(row);
           if (!mapped) continue;
           mapped.externalId = `order:${mapped.externalId}`;
-          if (await upsertReceipt(mapped)) {
+          receipts.push(mapped);
+        }
+        for (const isNew of await upsertReceipts(receipts)) {
+          if (isNew) {
             inserted += 1;
             localInsert += 1;
           } else {
@@ -375,15 +372,18 @@ export async function syncAtbReceipts(
           }
         }
         fetched += rows.length;
+        attempts.ok();
         notes.push(
           `orders: shape=${summarizeShape(orders)} rows=${rows.length} +${localInsert} upd=${localUpdate}`,
         );
       } catch (e) {
-        notes.push(`orders: ${e instanceof Error ? e.message : String(e)}`);
+        notes.push(attempts.fail('orders', e));
       }
     } else {
       notes.push('orders: skipped (e-receipts ok)');
     }
+
+    attempts.assertAnySucceeded();
 
     await setSyncState('atb', {
       lastOkAt: new Date().toISOString(),

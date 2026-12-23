@@ -1,4 +1,14 @@
 import { secrets } from '../storage/secrets';
+import { fetchWithTimeout } from '../util/fetchTimeout';
+import {
+  createTokenSession,
+  expiresAtFrom,
+  fetchWithAuth,
+  formBody,
+  jwtExpiresAt,
+  postTokenForm,
+  type OAuthTokenJson,
+} from '../util/http';
 import { generatePkce, normalizePhone } from './pkce';
 
 const REGISTER_URL = 'https://mobapp.atbmarket.com/register';
@@ -6,17 +16,14 @@ const OIDC_URL = 'https://mobapp.atbmarket.com/auth';
 /** Public mobile-app Basic credential documented by community atb-api (fragile). */
 const REGISTER_BASIC_AUTH = 'Basic cmVnX3VzZXI6YmFzaWMqODhwYXNzd29yZCFwcm9kOTk=';
 
+const EXPIRES_AT_KEY = 'atb_token_expires_at';
+const AUTH_TIMEOUT_MS = 15_000;
+
 const NO_CACHE = {
   'Cache-Control': 'no-cache',
   Pragma: 'no-cache',
   Expires: '0',
 } as const;
-
-function formBody(data: Record<string, string>): string {
-  return Object.entries(data)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&');
-}
 
 async function readJson(res: Response): Promise<unknown> {
   const text = await res.text();
@@ -44,7 +51,7 @@ function extractCode(res: Response, data: unknown): string | null {
 
 export async function requestAtbOtp(phoneRaw: string): Promise<{ phone: string }> {
   const phone = normalizePhone(phoneRaw);
-  const res = await fetch(`${REGISTER_URL}/login`, {
+  const res = await fetchWithTimeout(`${REGISTER_URL}/login`, {
     method: 'POST',
     headers: {
       Authorization: REGISTER_BASIC_AUTH,
@@ -52,7 +59,7 @@ export async function requestAtbOtp(phoneRaw: string): Promise<{ phone: string }
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ phoneNumber: phone }),
-  });
+  }, AUTH_TIMEOUT_MS);
   const data = await readJson(res);
   if (!res.ok) {
     const msg =
@@ -88,10 +95,10 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
   authUrl.searchParams.set('code_challenge_method', 'S256');
   authUrl.searchParams.set('code_challenge', challenge);
 
-  const rAuth = await fetch(authUrl.toString(), {
+  const rAuth = await fetchWithTimeout(authUrl.toString(), {
     method: 'GET',
     headers: { Accept: 'application/json', ...NO_CACHE },
-  });
+  }, AUTH_TIMEOUT_MS);
   const authData = await readJson(rAuth);
   if (!rAuth.ok) {
     throw new Error(`ATB /auth failed (${rAuth.status})`);
@@ -106,7 +113,7 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
       : '';
   if (!loginUid) throw new Error('ATB /auth did not return uid (Cloudflare or API change?)');
 
-  const rInter = await fetch(`${OIDC_URL}/third_mobile/interaction/${loginUid}/login`, {
+  const rInter = await fetchWithTimeout(`${OIDC_URL}/third_mobile/interaction/${loginUid}/login`, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -114,7 +121,7 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
       ...NO_CACHE,
     },
     body: formBody({ token: smsToken, otp }),
-  });
+  }, AUTH_TIMEOUT_MS);
   const interData = await readJson(rInter);
   if (!rInter.ok) {
     const msg =
@@ -133,10 +140,10 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
     ? returnTo
     : `${OIDC_URL}/${returnTo.replace(/^\//, '')}`;
 
-  const rCode = await fetch(retUrl, {
+  const rCode = await fetchWithTimeout(retUrl, {
     method: 'GET',
     headers: { Accept: 'application/json', ...NO_CACHE },
-  });
+  }, AUTH_TIMEOUT_MS);
   const codeData = await readJson(rCode);
   const authCode = extractCode(rCode, codeData);
   if (!authCode) {
@@ -145,42 +152,80 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
     );
   }
 
-  const rTok = await fetch(`${OIDC_URL}/token`, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: formBody({
-      code: authCode,
-      code_verifier: verifier,
-      grant_type: 'authorization_code',
-      client_id: 'third_mobile',
-    }),
+  const tokens = await postTokenForm(`${OIDC_URL}/token`, {
+    code: authCode,
+    code_verifier: verifier,
+    grant_type: 'authorization_code',
+    client_id: 'third_mobile',
+  }).catch((e: unknown) => {
+    throw new Error(`ATB token exchange failed: ${e instanceof Error ? e.message : String(e)}`);
   });
-  const tokData = await readJson(rTok);
-  if (!rTok.ok || !tokData || typeof tokData !== 'object') {
-    throw new Error(`ATB token exchange failed (${rTok.status})`);
-  }
-  const access = String((tokData as { access_token?: string }).access_token ?? '');
-  const idToken = String((tokData as { id_token?: string }).id_token ?? '');
-  const refresh = String((tokData as { refresh_token?: string }).refresh_token ?? '');
-  if (!access && !idToken) throw new Error('ATB token response missing tokens');
+  if (!tokens.access_token && !tokens.id_token) throw new Error('ATB token response missing tokens');
 
-  await secrets.setAtbAccessToken(access || null);
-  await secrets.setAtbIdToken(idToken || null);
-  await secrets.setAtbRefreshToken(refresh || null);
+  await storeTokens(tokens);
+  await secrets.setAtbRefreshToken(tokens.refresh_token || null);
   await secrets.setAtbSmsToken(null);
 }
 
-export async function getAtbBearer(): Promise<string | null> {
-  return (await secrets.getAtbIdToken()) || (await secrets.getAtbAccessToken());
+/** ATB APIs take the id_token; access_token is the fallback. */
+async function storeTokens(tokens: OAuthTokenJson): Promise<void> {
+  await secrets.setAtbAccessToken(tokens.access_token || null);
+  await secrets.setAtbIdToken(tokens.id_token || null);
+  const at =
+    jwtExpiresAt(tokens.id_token || tokens.access_token) ?? expiresAtFrom(tokens.expires_in);
+  await secrets.setRaw(EXPIRES_AT_KEY, at == null ? null : String(at));
 }
 
-export async function clearAtbAuth(): Promise<void> {
+async function clearTokens(): Promise<void> {
   await secrets.setAtbAccessToken(null);
   await secrets.setAtbIdToken(null);
   await secrets.setAtbRefreshToken(null);
+  await secrets.setRaw(EXPIRES_AT_KEY, null);
+}
+
+export const atbSession = createTokenSession<OAuthTokenJson>({
+  async read() {
+    const bearer = (await secrets.getAtbIdToken()) || (await secrets.getAtbAccessToken());
+    const stored = Number(await secrets.getRaw(EXPIRES_AT_KEY));
+    return {
+      bearer,
+      refreshToken: await secrets.getAtbRefreshToken(),
+      // Sessions created before expiry was stored still carry it inside the JWT.
+      expiresAt: stored > 0 ? stored : jwtExpiresAt(bearer),
+    };
+  },
+  // Unverified against the live API: standard OIDC refresh on the login token endpoint.
+  async request(refreshToken) {
+    const tokens = await postTokenForm(`${OIDC_URL}/token`, {
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: 'third_mobile',
+    });
+    if (!tokens.access_token && !tokens.id_token) throw new Error('ATB refresh returned no tokens');
+    return tokens;
+  },
+  async save(tokens) {
+    await storeTokens(tokens);
+    if (tokens.refresh_token) await secrets.setAtbRefreshToken(tokens.refresh_token);
+  },
+  clear: clearTokens,
+  // The refresh grant is unverified, so only drop a session that is provably dead.
+  shouldClear: (error, state) =>
+    error.body.includes('invalid_grant') ||
+    (state.expiresAt != null && state.expiresAt <= Date.now()),
+});
+
+export async function getAtbBearer(): Promise<string | null> {
+  return atbSession.getToken();
+}
+
+/** Authorized ATB request: proactive refresh, one retry on 401, AuthError if still rejected. */
+export function atbFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  return fetchWithAuth(atbSession, url, init, { service: 'ATB', timeoutMs });
+}
+
+export async function clearAtbAuth(): Promise<void> {
+  await clearTokens();
   await secrets.setAtbSmsToken(null);
   await secrets.setAtbPhone(null);
 }

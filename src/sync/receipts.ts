@@ -4,6 +4,7 @@ import { rebuildItemStats } from '../db/frequency';
 import { t } from '../i18n/uk';
 import { syncSilpoOfflineOrders } from '../silpo/mcpClient';
 import { secrets } from '../storage/secrets';
+import { singleFlight } from '../util/singleFlight';
 
 export type ReceiptSyncResult = {
   notes: string[];
@@ -14,11 +15,31 @@ export type ReceiptSyncResult = {
   statsCount: number;
 };
 
-/** Run Silpo + ATB receipt sync in parallel, then rebuild often-buy stats. */
+/**
+ * Run Silpo + ATB receipt sync in parallel, then rebuild often-buy stats.
+ * Concurrent callers share the same network sync and the same rebuild.
+ */
 export async function syncAllReceipts(opts?: {
   rebuildStats?: boolean;
 }): Promise<ReceiptSyncResult> {
-  const rebuildStats = opts?.rebuildStats !== false;
+  const fetched = await singleFlight('sync-receipts', fetchAllReceipts);
+  const notes = [...fetched.notes];
+
+  let statsCount = 0;
+  if (opts?.rebuildStats !== false) {
+    try {
+      statsCount = await rebuildItemStats();
+      notes.push(t.sync.oftenBuy(statsCount));
+    } catch (e) {
+      // non-fatal
+      console.warn('item stats rebuild failed', e);
+    }
+  }
+
+  return { ...fetched, notes, statsCount };
+}
+
+async function fetchAllReceipts(): Promise<Omit<ReceiptSyncResult, 'statsCount'>> {
   const notes: string[] = [];
   let silpoInserted = 0;
   let atbInserted = 0;
@@ -66,15 +87,16 @@ export async function syncAllReceipts(opts?: {
 
   await Promise.all(jobs);
 
-  let statsCount = 0;
-  if (rebuildStats) {
-    try {
-      statsCount = await rebuildItemStats();
-      notes.push(t.sync.oftenBuy(statsCount));
-    } catch {
-      // non-fatal
-    }
-  }
+  return { notes, silpoInserted, atbInserted, atbUpdated, atbFetched };
+}
 
-  return { notes, silpoInserted, atbInserted, atbUpdated, atbFetched, statsCount };
+/**
+ * For direct per-store syncs (setup screens): Proposals reads `item_stats`, so rebuild it in the
+ * background when receipts changed. The rebuild is single-flight, so this never piles up.
+ */
+export function afterStoreSync<T extends { inserted: number; updated?: number }>(result: T): T {
+  if (result.inserted > 0 || (result.updated ?? 0) > 0) {
+    rebuildItemStats().catch(() => {});
+  }
+  return result;
 }

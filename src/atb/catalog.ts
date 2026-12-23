@@ -171,8 +171,3 @@ export async function lookupAtbVariants(query: string, limit = 8): Promise<AtbCa
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map((x) => x.hit);
 }
-
-export async function lookupAtbPrice(query: string): Promise<AtbCatalogHit | null> {
-  const hits = await lookupAtbVariants(query, 1);
-  return hits[0] ?? null;
-}

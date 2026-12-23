@@ -1,7 +1,5 @@
-import { fetchWithTimeout } from '../util/fetchTimeout';
-import { getValidAccessToken } from './mcpAuth';
-
-const MCP_URL = 'https://mcp.silpo.ua/mcp';
+import { isAuthError } from '../util/http';
+import { mcpCall } from './rpc';
 
 export type ProposalItem = {
   store: 'silpo';
@@ -10,55 +8,6 @@ export type ProposalItem = {
   detail?: string;
   raw?: unknown;
 };
-
-type JsonRpcResult = {
-  result?: {
-    content?: Array<{ type: string; text?: string }>;
-    structuredContent?: unknown;
-    isError?: boolean;
-  };
-  error?: { message?: string };
-};
-
-async function mcpCall(toolName: string, args: Record<string, unknown> = {}): Promise<unknown> {
-  const token = await getValidAccessToken();
-  if (!token) throw new Error('Silpo not logged in');
-
-  const res = await fetchWithTimeout(
-    MCP_URL,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: Date.now(),
-        method: 'tools/call',
-        params: { name: toolName, arguments: args },
-      }),
-    },
-    15_000,
-  );
-  if (!res.ok) throw new Error(`MCP ${toolName} HTTP ${res.status}`);
-  const json = (await res.json()) as JsonRpcResult;
-  if (json.error) throw new Error(json.error.message ?? 'MCP error');
-  if (json.result?.isError) {
-    throw new Error(json.result.content?.find((c) => c.type === 'text')?.text ?? 'tool error');
-  }
-  if (json.result?.structuredContent != null) return json.result.structuredContent;
-  const text = json.result?.content?.find((c) => c.type === 'text')?.text;
-  if (text) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
-    }
-  }
-  return json.result ?? null;
-}
 
 function asRows(data: unknown): Record<string, unknown>[] {
   if (Array.isArray(data)) return data.filter((x) => x && typeof x === 'object') as Record<string, unknown>[];
@@ -79,16 +28,19 @@ function titleOf(row: Record<string, unknown>, fallback: string): string {
 
 export async function fetchSilpoProposals(): Promise<ProposalItem[]> {
   const out: ProposalItem[] = [];
-  const jobs: Array<{ tool: string; kind: ProposalItem['kind'] }> = [
+  const jobs: { tool: string; kind: ProposalItem['kind'] }[] = [
     { tool: 'silpo_get_my_promos', kind: 'promo' },
     { tool: 'silpo_get_my_coupons', kind: 'coupon' },
     { tool: 'silpo_get_promo_codes', kind: 'promo_code' },
     { tool: 'silpo_get_my_certificates', kind: 'certificate' },
   ];
 
+  let succeeded = 0;
+  let authError: unknown = null;
   for (const job of jobs) {
     try {
       const data = await mcpCall(job.tool);
+      succeeded += 1;
       for (const row of asRows(data)) {
         out.push({
           store: 'silpo',
@@ -98,9 +50,11 @@ export async function fetchSilpoProposals(): Promise<ProposalItem[]> {
           raw: row,
         });
       }
-    } catch {
+    } catch (e) {
       // keep going — some tools may be empty/unauthorized
+      if (isAuthError(e)) authError = e;
     }
   }
+  if (!succeeded && authError) throw authError;
   return out;
 }

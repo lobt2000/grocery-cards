@@ -27,7 +27,16 @@
     "plugins": [
       "expo-secure-store",
       "expo-sqlite",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      "expo-status-bar",
+      "expo-router"
     ],
     "extra": {
       "eas": {

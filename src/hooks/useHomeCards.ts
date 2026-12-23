@@ -1,10 +1,32 @@
 import { useCallback, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router';
 import { getAtbBearer } from '../atb/auth';
-import { fetchAndStoreAtbLoyaltyCode } from '../atb/profile';
+import { fetchAtbLoyaltyCodeWithFreshness } from '../atb/profile';
 import { t } from '../i18n/uk';
+import { runSaleNotifyCycle } from '../notifications/runner';
 import { secrets } from '../storage/secrets';
+import { fetchAndStoreSilpoLoyaltyCard } from '../silpo/mcpClient';
 import { syncAllReceipts } from '../sync/receipts';
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Codes saved before the stricter card picker have no source tag and may be an internal id
+ * (personId/memberId). Re-fetch once per app session when logged in.
+ */
+let legacyCardChecked = false;
+async function upgradeLegacySilpoCard(): Promise<boolean> {
+  if (legacyCardChecked) return false;
+  legacyCardChecked = true;
+  if ((await secrets.getSilpoCardSource()) != null) return false;
+  if (!(await secrets.getSilpoAccessToken())) return false;
+  try {
+    await fetchAndStoreSilpoLoyaltyCard();
+    return true;
+  } catch {
+    return false; // keep what we have (may be a manual entry from before tagging)
+  }
+}
 
 export function useHomeCards() {
   const [silpo, setSilpo] = useState<string | null>(null);
@@ -23,7 +45,10 @@ export function useHomeCards() {
 
   useFocusEffect(
     useCallback(() => {
-      void load();
+      load()
+        .then(() => upgradeLegacySilpoCard())
+        .then((changed) => (changed ? load() : undefined))
+        .catch((e) => setSyncMsg(errorText(e)));
     }, [load]),
   );
 
@@ -38,21 +63,32 @@ export function useHomeCards() {
       const qrJob = atbLogged
         ? (async () => {
             try {
-              const code = await fetchAndStoreAtbLoyaltyCode();
-              if (code) notes.push(t.home.atbQrOk);
+              // A cached code is not an update — only report a fresh one.
+              if ((await fetchAtbLoyaltyCodeWithFreshness()).fresh) notes.push(t.home.atbQrOk);
             } catch {
               // optional
             }
           })()
         : Promise.resolve();
 
-      const [sync] = await Promise.all([syncAllReceipts({ rebuildStats: true }), qrJob]);
-      notes.push(...sync.notes);
+      let synced = false;
+      const syncJob = syncAllReceipts({ rebuildStats: true }).then(
+        (sync) => {
+          synced = true;
+          notes.push(...sync.notes);
+        },
+        (e) => {
+          notes.push(errorText(e));
+        },
+      );
+      await Promise.all([syncJob, qrJob]);
+      // Receipts are fresh, so only rebuild matches and notify; never blocks the UI.
+      if (synced) void runSaleNotifyCycle({ skipNetworkSync: true }).catch(() => {});
 
       await load();
       setSyncMsg(notes.length ? notes.join(' · ') : t.home.syncNothing);
     } catch (e) {
-      setSyncMsg(e instanceof Error ? e.message : String(e));
+      setSyncMsg(errorText(e));
     } finally {
       setBusy(false);
     }

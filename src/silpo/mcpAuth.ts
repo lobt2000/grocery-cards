@@ -1,6 +1,14 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { secrets } from '../storage/secrets';
+import { fetchWithTimeout } from '../util/fetchTimeout';
+import {
+  createTokenSession,
+  expiresAtFrom,
+  postTokenForm,
+  type OAuthTokenJson,
+} from '../util/http';
+import { clearSilpoContextCache } from './context';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -10,6 +18,7 @@ const AUTHORIZE_URL = `${MCP_ISSUER}/authorize`;
 const TOKEN_URL = `${MCP_ISSUER}/token`;
 
 const PKCE_VERIFIER_KEY = 'silpo_pkce_verifier';
+const EXPIRES_AT_KEY = 'silpo_token_expires_at';
 
 /**
  * Silpo MCP DCR rejects custom schemes (`grocerycards://`, `exp://`).
@@ -34,7 +43,7 @@ async function ensureClient(): Promise<{ clientId: string; clientSecret?: string
     return { clientId: existingId, clientSecret: secret };
   }
 
-  const res = await fetch(REGISTER_URL, {
+  const res = await fetchWithTimeout(REGISTER_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
@@ -45,7 +54,7 @@ async function ensureClient(): Promise<{ clientId: string; clientSecret?: string
       token_endpoint_auth_method: 'none',
       application_type: 'native',
     }),
-  });
+  }, 15_000);
 
   if (!res.ok) {
     const body = await res.text();
@@ -67,7 +76,9 @@ export async function resetSilpoOAuthClient(): Promise<void> {
   await secrets.setSilpoClientSecret(null);
   await secrets.setSilpoAccessToken(null);
   await secrets.setSilpoRefreshToken(null);
+  await secrets.setRaw(EXPIRES_AT_KEY, null);
   await secrets.setRaw(PKCE_VERIFIER_KEY, null);
+  clearSilpoContextCache();
 }
 
 function extractCodeFromUrl(url: string): string | null {
@@ -80,37 +91,85 @@ function extractCodeFromUrl(url: string): string | null {
   }
 }
 
-async function exchangeCode(
+/** Same client authentication as expo-auth-session: Basic when there is a secret. */
+function requestToken(
+  params: Record<string, string>,
+  clientId: string,
+  clientSecret: string | undefined,
+): Promise<OAuthTokenJson> {
+  return clientSecret
+    ? postTokenForm(TOKEN_URL, params, {
+        Authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
+      })
+    : postTokenForm(TOKEN_URL, { ...params, client_id: clientId });
+}
+
+function exchangeCode(
   code: string,
   clientId: string,
   clientSecret: string | undefined,
   redirectUri: string,
   codeVerifier: string | undefined,
-): Promise<AuthSession.TokenResponse> {
-  const discovery: AuthSession.DiscoveryDocument = {
-    authorizationEndpoint: AUTHORIZE_URL,
-    tokenEndpoint: TOKEN_URL,
-  };
-
-  return AuthSession.exchangeCodeAsync(
+): Promise<OAuthTokenJson> {
+  return requestToken(
     {
-      clientId,
-      clientSecret,
+      grant_type: 'authorization_code',
       code,
-      redirectUri,
-      extraParams: codeVerifier ? { code_verifier: codeVerifier } : undefined,
+      redirect_uri: redirectUri,
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
     },
-    discovery,
+    clientId,
+    clientSecret,
   );
 }
 
-async function persistTokens(tokenResult: AuthSession.TokenResponse): Promise<string> {
-  if (!tokenResult.accessToken) throw new Error('No access token from Silpo MCP');
-  await secrets.setSilpoAccessToken(tokenResult.accessToken);
-  if (tokenResult.refreshToken) await secrets.setSilpoRefreshToken(tokenResult.refreshToken);
-  await secrets.setRaw(PKCE_VERIFIER_KEY, null);
-  return tokenResult.accessToken;
+async function storeExpiry(expiresIn: unknown): Promise<void> {
+  const at = expiresAtFrom(expiresIn);
+  await secrets.setRaw(EXPIRES_AT_KEY, at == null ? null : String(at));
 }
+
+async function persistTokens(tokens: OAuthTokenJson): Promise<string> {
+  if (!tokens.access_token) throw new Error('No access token from Silpo MCP');
+  await secrets.setSilpoAccessToken(tokens.access_token);
+  await secrets.setSilpoRefreshToken(tokens.refresh_token ?? null);
+  await storeExpiry(tokens.expires_in);
+  await secrets.setRaw(PKCE_VERIFIER_KEY, null);
+  clearSilpoContextCache(); // may be a different account
+  return tokens.access_token;
+}
+
+export const silpoSession = createTokenSession<OAuthTokenJson>({
+  async read() {
+    const expiresAt = Number(await secrets.getRaw(EXPIRES_AT_KEY));
+    return {
+      bearer: await secrets.getSilpoAccessToken(),
+      refreshToken: await secrets.getSilpoRefreshToken(),
+      expiresAt: expiresAt > 0 ? expiresAt : null,
+    };
+  },
+  async request(refreshToken) {
+    const clientId = await secrets.getSilpoClientId();
+    if (!clientId) throw new Error('Silpo OAuth client missing');
+    const tokens = await requestToken(
+      { grant_type: 'refresh_token', refresh_token: refreshToken },
+      clientId,
+      (await secrets.getSilpoClientSecret()) ?? undefined,
+    );
+    if (!tokens.access_token) throw new Error('No access token from Silpo MCP');
+    return tokens;
+  },
+  async save(tokens) {
+    await secrets.setSilpoAccessToken(tokens.access_token ?? null);
+    if (tokens.refresh_token) await secrets.setSilpoRefreshToken(tokens.refresh_token);
+    await storeExpiry(tokens.expires_in);
+  },
+  async clear() {
+    await secrets.setSilpoAccessToken(null);
+    await secrets.setSilpoRefreshToken(null);
+    await secrets.setRaw(EXPIRES_AT_KEY, null);
+    clearSilpoContextCache();
+  },
+});
 
 export async function loginWithSilpoMcp(): Promise<{ accessToken: string }> {
   // Keep existing tokens until a new login succeeds — do not wipe session on open.
@@ -185,5 +244,5 @@ export async function completeSilpoLoginFromRedirectUrl(redirectUrl: string): Pr
 }
 
 export async function getValidAccessToken(): Promise<string | null> {
-  return secrets.getSilpoAccessToken();
+  return silpoSession.getToken();
 }

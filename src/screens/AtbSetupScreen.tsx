@@ -1,32 +1,23 @@
 import { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { clearAtbAuth, getAtbBearer, requestAtbOtp, verifyAtbOtp } from '../atb/auth';
 import { fetchAndStoreAtbLoyaltyCode } from '../atb/profile';
 import { syncAtbReceipts } from '../atb/receipts';
+import { Button } from '../components/ui/Button';
+import { TextField } from '../components/ui/TextField';
+import { useAsyncAction } from '../hooks/useAsyncAction';
+import { afterStoreSync } from '../sync/receipts';
 import { t } from '../i18n/uk';
-import type { RootStackParamList } from '../navigation';
 import { normalizeCardPayload, secrets } from '../storage/secrets';
 import { colors, radius, spacing, textStyles } from '../theme';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'AtbSetup'>;
-
-export function AtbSetupScreen({ navigation }: Props) {
+export function AtbSetupScreen() {
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const { busy, msg, setMsg, run } = useAsyncAction();
   const [manual, setManual] = useState('');
   const [savedQr, setSavedQr] = useState<string | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
@@ -50,25 +41,16 @@ export function AtbSetupScreen({ navigation }: Props) {
     }, [refreshStatus]),
   );
 
-  const sendOtp = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const sendOtp = () =>
+    run(async () => {
       const { phone: normalized } = await requestAtbOtp(phone);
       setPhone(normalized);
       setOtpSent(true);
       setMsg(t.atbSetup.smsSent(normalized));
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const verify = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const verify = () =>
+    run(async () => {
       await verifyAtbOtp(otp);
       let syncNote = '';
       try {
@@ -81,38 +63,26 @@ export function AtbSetupScreen({ navigation }: Props) {
         // optional
       }
       try {
-        const sync = await syncAtbReceipts();
+        const sync = afterStoreSync(await syncAtbReceipts());
         syncNote += t.atbSetup.syncedReceipts(sync.inserted, sync.updated, sync.fetched);
       } catch (e) {
         syncNote += t.atbSetup.loginOkSync(e instanceof Error ? e.message : String(e));
       }
       setMsg(t.atbSetup.loggedIn(syncNote));
       await refreshStatus();
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const syncOnly = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const syncOnly = () =>
+    run(async () => {
       try {
         const code = await fetchAndStoreAtbLoyaltyCode();
         if (code) setSavedQr(code);
       } catch {
         // optional
       }
-      const sync = await syncAtbReceipts();
+      const sync = afterStoreSync(await syncAtbReceipts());
       setMsg(t.atbSetup.receiptsLine(sync.inserted, sync.updated, sync.fetched));
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const saveManual = async () => {
     const normalized = normalizeCardPayload(manual);
@@ -151,17 +121,23 @@ export function AtbSetupScreen({ navigation }: Props) {
             {savedPhone ? t.atbSetup.phonePrefix(savedPhone) : ''}
             {savedQr ? t.atbSetup.qrReady : t.atbSetup.qrMissing}
           </Text>
-          <Pressable style={styles.secondary} onPress={syncOnly} disabled={busy}>
-            <Text style={styles.secondaryText}>{t.atbSetup.syncReceipts}</Text>
-          </Pressable>
-          <Pressable onPress={() => setShowLoginForm((v) => !v)}>
-            <Text style={styles.link}>
-              {showLoginForm ? t.atbSetup.hideRelogin : t.atbSetup.showRelogin}
-            </Text>
-          </Pressable>
-          <Pressable onPress={logout}>
-            <Text style={styles.clear}>{t.atbSetup.logout}</Text>
-          </Pressable>
+          <Button
+            variant="secondary"
+            label={t.atbSetup.syncReceipts}
+            disabled={busy}
+            onPress={syncOnly}
+          />
+          <Button
+            variant="link"
+            label={showLoginForm ? t.atbSetup.hideRelogin : t.atbSetup.showRelogin}
+            onPress={() => setShowLoginForm((v) => !v)}
+          />
+          <Button
+            variant="link"
+            label={t.atbSetup.logout}
+            onPress={logout}
+            textStyle={styles.clearText}
+          />
         </View>
       ) : (
         <Text style={styles.sub}>{t.atbSetup.notLogged}</Text>
@@ -174,53 +150,42 @@ export function AtbSetupScreen({ navigation }: Props) {
           <Text style={styles.hint} numberOfLines={2}>
             {savedQr.length > 36 ? `${savedQr.slice(0, 18)}…${savedQr.slice(-12)}` : savedQr}
           </Text>
-          <Pressable
-            style={styles.secondary}
-            onPress={() => navigation.navigate('Fullscreen', { store: 'atb', payload: savedQr })}
-          >
-            <Text style={styles.secondaryText}>{t.atbSetup.openFullscreen}</Text>
-          </Pressable>
+          <Button
+            variant="secondary"
+            label={t.atbSetup.openFullscreen}
+            onPress={() => router.push({ pathname: '/fullscreen', params: { store: 'atb', payload: savedQr } })}
+          />
         </View>
       ) : null}
 
       {showLoginForm ? (
         <>
           <Text style={styles.label}>{t.atbSetup.phone}</Text>
-          <TextInput
-            style={styles.input}
+          <TextField
             value={phone}
             onChangeText={setPhone}
             placeholder="+380…"
-            placeholderTextColor={colors.muted}
             keyboardType="phone-pad"
             autoCapitalize="none"
           />
-          <Pressable style={[styles.btn, busy && styles.disabled]} onPress={sendOtp} disabled={busy}>
-            {busy && !otpSent ? (
-              <ActivityIndicator color="#111" />
-            ) : (
-              <Text style={styles.btnText}>{t.atbSetup.sendSms}</Text>
-            )}
-          </Pressable>
+          <Button
+            label={t.atbSetup.sendSms}
+            color={colors.atb}
+            busy={busy && !otpSent}
+            disabled={busy}
+            onPress={sendOtp}
+          />
 
           {otpSent ? (
             <>
               <Text style={styles.label}>{t.atbSetup.smsCode}</Text>
-              <TextInput
-                style={styles.input}
+              <TextField
                 value={otp}
                 onChangeText={setOtp}
                 placeholder="123456"
-                placeholderTextColor={colors.muted}
                 keyboardType="number-pad"
               />
-              <Pressable style={[styles.btn, busy && styles.disabled]} onPress={verify} disabled={busy}>
-                {busy ? (
-                  <ActivityIndicator color="#111" />
-                ) : (
-                  <Text style={styles.btnText}>{t.atbSetup.verify}</Text>
-                )}
-              </Pressable>
+              <Button label={t.atbSetup.verify} color={colors.atb} busy={busy} onPress={verify} />
             </>
           ) : null}
         </>
@@ -228,21 +193,20 @@ export function AtbSetupScreen({ navigation }: Props) {
 
       <Text style={[styles.label, { marginTop: spacing.sm }]}>{t.atbSetup.tillLabel}</Text>
       <Text style={styles.hint}>{t.atbSetup.tillHint}</Text>
-      <TextInput
-        style={styles.input}
+      <TextField
         value={manual}
         onChangeText={setManual}
         placeholder={t.atbSetup.tillPlaceholder}
-        placeholderTextColor={colors.muted}
         autoCapitalize="none"
         autoCorrect={false}
       />
-      <Pressable style={styles.secondary} onPress={saveManual}>
-        <Text style={styles.secondaryText}>{t.atbSetup.saveTill}</Text>
-      </Pressable>
-      <Pressable onPress={clearCard}>
-        <Text style={styles.clear}>{t.atbSetup.clearTill}</Text>
-      </Pressable>
+      <Button variant="secondary" label={t.atbSetup.saveTill} onPress={saveManual} />
+      <Button
+        variant="link"
+        label={t.atbSetup.clearTill}
+        onPress={clearCard}
+        textStyle={styles.clearText}
+      />
 
       {msg ? <Text style={styles.msg}>{msg}</Text> : null}
     </ScrollView>
@@ -266,35 +230,7 @@ const styles = StyleSheet.create({
   statusDetail: { color: colors.muted, marginBottom: spacing.md, lineHeight: 18 },
   label: { color: colors.text, fontWeight: '600', marginBottom: 6 },
   hint: { color: colors.muted, fontSize: 12, marginBottom: spacing.sm },
-  input: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: 14,
-    color: colors.text,
-    marginBottom: spacing.md,
-  },
-  btn: {
-    backgroundColor: colors.atb,
-    borderRadius: radius.md,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  disabled: { opacity: 0.7 },
-  btnText: { color: '#111', fontWeight: '800' },
-  secondary: {
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  secondaryText: { color: colors.text, fontWeight: '600' },
-  link: { ...textStyles.link, textAlign: 'center', marginBottom: 10 },
-  clear: { color: colors.muted, textAlign: 'center', marginBottom: 10 },
+  clearText: { color: colors.muted, fontWeight: '400' },
   msg: { color: colors.warn, marginTop: 10, lineHeight: 18 },
   qrBox: {
     backgroundColor: colors.surface,

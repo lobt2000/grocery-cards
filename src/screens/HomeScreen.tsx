@@ -1,14 +1,15 @@
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { router } from 'expo-router';
 import { LoyaltyCode } from '../components/LoyaltyCode';
 import { useHomeCards } from '../hooks/useHomeCards';
 import { t } from '../i18n/uk';
-import type { RootStackParamList } from '../navigation';
 import { colors, spacing, textStyles } from '../theme';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
+function openFullscreen(store: 'silpo' | 'atb', payload: string) {
+  router.push({ pathname: '/fullscreen', params: { store, payload } });
+}
 
-export function HomeScreen({ navigation }: Props) {
+export function HomeScreen() {
   const {
     silpo,
     atb,
@@ -34,10 +35,11 @@ export function HomeScreen({ navigation }: Props) {
         storeLabel={t.stores.silpo}
         accent={colors.silpo}
         payload={silpo}
+        codeKind="barcode"
         statusLine={silpoStatus}
         emptyHint={silpoEmpty}
-        onPress={() => silpo && navigation.navigate('Fullscreen', { store: 'silpo', payload: silpo })}
-        onSetupPress={() => navigation.navigate('SilpoSetup')}
+        onPress={() => silpo && openFullscreen('silpo', silpo)}
+        onSetupPress={() => router.push('/silpo-setup')}
       />
 
       <LoyaltyCode
@@ -46,18 +48,18 @@ export function HomeScreen({ navigation }: Props) {
         payload={atb}
         statusLine={atbStatus}
         emptyHint={atbEmpty}
-        onPress={() => atb && navigation.navigate('Fullscreen', { store: 'atb', payload: atb })}
-        onSetupPress={() => navigation.navigate('AtbSetup')}
+        onPress={() => atb && openFullscreen('atb', atb)}
+        onSetupPress={() => router.push('/atb-setup')}
       />
 
       <View style={styles.row}>
-        <Text style={styles.link} onPress={() => navigation.navigate('SilpoSetup')}>
+        <Text style={styles.link} onPress={() => router.push('/silpo-setup')}>
           {t.home.silpoSetup}
         </Text>
-        <Text style={styles.link} onPress={() => navigation.navigate('AtbSetup')}>
+        <Text style={styles.link} onPress={() => router.push('/atb-setup')}>
           {t.home.atbSetup}
         </Text>
-        <Text style={styles.link} onPress={() => navigation.navigate('Status')}>
+        <Text style={styles.link} onPress={() => router.push('/status')}>
           {t.home.status}
         </Text>
       </View>

@@ -1,5 +1,5 @@
-import { getValidAccessToken } from './mcpAuth';
 import { fetchWithTimeout } from '../util/fetchTimeout';
+import { isAuthError } from '../util/http';
 import { pickBestObjectArray } from '../util/jsonShape';
 import { collectProductKeys, extractPriceCents } from '../util/match';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
@@ -10,22 +10,14 @@ import {
   toPricePerKgCents,
   type PackInfo,
 } from '../util/units';
+import { clearSilpoContextCache, resolveSilpoContext } from './context';
+import { mcpCall } from './rpc';
 
-const MCP_URL = 'https://mcp.silpo.ua/mcp';
 /** Публічний каталог вітрини — без логіну (як ATB multisearch). */
 const ECOM_API = 'https://sf-ecom-api.silpo.ua/v1/uk';
 /** Типова філія з community-прикладів; zero-UUID теж працює для пошуку. */
 const DEFAULT_BRANCH_ID = '1edb6b53-596c-6d06-b5f0-b5ff7ea46636';
 const IMAGE_BASE = 'https://images.silpo.ua/products/300x300/webp';
-
-type JsonRpcResult = {
-  result?: {
-    content?: Array<{ type: string; text?: string }>;
-    structuredContent?: unknown;
-    isError?: boolean;
-  };
-  error?: { message?: string };
-};
 
 export type SilpoCatalogHit = {
   name: string;
@@ -45,163 +37,9 @@ export type SilpoCatalogHit = {
   shelfPer100gCents: number | null;
 };
 
-async function mcpCall(toolName: string, args: Record<string, unknown> = {}): Promise<unknown> {
-  const token = await getValidAccessToken();
-  if (!token) throw new Error('Silpo not logged in');
-
-  const res = await fetchWithTimeout(
-    MCP_URL,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: Date.now(),
-        method: 'tools/call',
-        params: { name: toolName, arguments: args },
-      }),
-    },
-    20_000,
-  );
-  if (!res.ok) throw new Error(`MCP ${toolName} HTTP ${res.status}`);
-  const json = (await res.json()) as JsonRpcResult;
-  if (json.error) throw new Error(json.error.message ?? 'MCP error');
-  if (json.result?.isError) {
-    throw new Error(json.result.content?.find((c) => c.type === 'text')?.text ?? 'tool error');
-  }
-  if (json.result?.structuredContent != null) return json.result.structuredContent;
-  const text = json.result?.content?.find((c) => c.type === 'text')?.text;
-  if (text) {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
-    }
-  }
-  return json.result ?? null;
-}
-
-function deepFind(obj: unknown, key: string): unknown {
-  if (!obj || typeof obj !== 'object') return undefined;
-  if (Array.isArray(obj)) {
-    for (const item of obj) {
-      const found = deepFind(item, key);
-      if (found != null && found !== '') return found;
-    }
-    return undefined;
-  }
-  const record = obj as Record<string, unknown>;
-  if (record[key] != null && record[key] !== '') return record[key];
-  for (const value of Object.values(record)) {
-    const found = deepFind(value, key);
-    if (found != null && found !== '') return found;
-  }
-  return undefined;
-}
-
-let cachedCatalogContext: Record<string, unknown> | null = null;
-let catalogContextPromise: Promise<Record<string, unknown>> | null = null;
-
+/** Kept for existing callers; the context cache is shared with order sync. */
 export function clearSilpoCatalogContextCache(): void {
-  cachedCatalogContext = null;
-  catalogContextPromise = null;
-}
-
-async function catalogContext(): Promise<Record<string, unknown>> {
-  if (cachedCatalogContext) return cachedCatalogContext;
-  if (catalogContextPromise) return catalogContextPromise;
-
-  catalogContextPromise = (async () => {
-    try {
-      const mine = (await mcpCall('silpo_get_my_shopping_cart')) as Record<string, unknown> | null;
-      const shoppingCartId = String(mine?.shoppingCartId ?? '');
-      if (shoppingCartId && shoppingCartId !== 'undefined') {
-        const cart = await mcpCall('silpo_get_shopping_cart_by_id', { shoppingCartId });
-        const branchId = deepFind(cart, 'branchId');
-        const deliveryType = deepFind(cart, 'deliveryType') ?? 'SelfPickup';
-        const timeslot = (deepFind(cart, 'timeslot') ?? {}) as Record<string, unknown>;
-        let timeslotStart = timeslot.start;
-        let timeslotEnd = timeslot.end;
-        if (branchId) {
-          try {
-            const slots = await mcpCall('silpo_get_time_slots', { branchId, deliveryType });
-            const list = pickBestObjectArray(slots);
-            const available = list.find(
-              (s) => s && typeof s === 'object' && (s as { available?: boolean }).available !== false,
-            ) as Record<string, unknown> | undefined;
-            if (available) {
-              timeslotStart = available.start ?? available.timeslotStart ?? timeslotStart;
-              timeslotEnd = available.end ?? available.timeslotEnd ?? timeslotEnd;
-            }
-          } catch {
-            // synthetic
-          }
-        }
-        if (branchId && timeslotStart && timeslotEnd) {
-          cachedCatalogContext = {
-            branchId: String(branchId),
-            deliveryType: String(deliveryType),
-            timeslotStart: String(timeslotStart),
-            timeslotEnd: String(timeslotEnd),
-          };
-          return cachedCatalogContext;
-        }
-      }
-    } catch {
-      // fall through
-    }
-
-    const branches = await mcpCall('silpo_list_branches', { hasPickup: true, limit: 5 });
-    const list =
-      branches && typeof branches === 'object' && Array.isArray((branches as { branches?: unknown[] }).branches)
-        ? ((branches as { branches: unknown[] }).branches as Record<string, unknown>[])
-        : (pickBestObjectArray(branches) as Record<string, unknown>[]);
-    const branch = list[0];
-    if (!branch) throw new Error('No Silpo branch for catalog');
-    const branchId = String(branch.branchId ?? branch.id);
-    const start = new Date();
-    start.setUTCDate(start.getUTCDate() + 1);
-    start.setUTCHours(10, 0, 0, 0);
-    const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-    let timeslotStart = start.toISOString();
-    let timeslotEnd = end.toISOString();
-    try {
-      const slots = await mcpCall('silpo_get_time_slots', {
-        branchId,
-        deliveryType: 'SelfPickup',
-      });
-      const slotList = pickBestObjectArray(slots);
-      const available = slotList.find(
-        (s) => s && typeof s === 'object' && (s as { available?: boolean }).available !== false,
-      ) as Record<string, unknown> | undefined;
-      if (available?.start || available?.timeslotStart) {
-        timeslotStart = String(available.timeslotStart ?? available.start);
-        timeslotEnd = String(available.timeslotEnd ?? available.end ?? timeslotEnd);
-      }
-    } catch {
-      // synthetic
-    }
-
-    cachedCatalogContext = {
-      branchId,
-      deliveryType: 'SelfPickup',
-      timeslotStart,
-      timeslotEnd,
-    };
-    return cachedCatalogContext;
-  })();
-
-  try {
-    return await catalogContextPromise;
-  } catch (e) {
-    catalogContextPromise = null;
-    cachedCatalogContext = null;
-    throw e;
-  }
+  clearSilpoContextCache();
 }
 
 function isPer100Ratio(value: unknown): boolean {
@@ -298,13 +136,18 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     extractPriceCents({
       price: o.displayPrice,
     });
+  const basePriceCents = extractPriceCents({ price: o.price });
   const old =
     extractPriceCents({
       price: o.oldPrice ?? o.fullPrice ?? o.regularPrice ?? o.strikePrice,
     }) ??
     extractPriceCents({
       price: o.displayOldPrice,
-    });
+    }) ??
+    // Promo/card price won over `price` (same unit) → regular price is the strike-through.
+    (basePriceCents != null && priceCents != null && priceCents < basePriceCents
+      ? basePriceCents
+      : null);
   const special = Array.isArray(o.specialPrices) ? o.specialPrices[0] : null;
   const promoCents = special ? extractPriceCents(special) : null;
   const now = promoCents ?? priceCents;
@@ -423,11 +266,14 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
 /** In-store promotions via MCP (потрібен логін). */
 export async function fetchSilpoPromotionProducts(limit = 80): Promise<SilpoCatalogHit[]> {
   try {
-    const ctx = await catalogContext();
-    const data = await mcpCall('silpo_get_promotions', { ...ctx, limit });
+    const call = (tool: string, args?: Record<string, unknown>) =>
+      mcpCall(tool, args, { timeoutMs: 20_000 });
+    const ctx = await resolveSilpoContext(call);
+    const data = await call('silpo_get_promotions', { ...ctx, limit });
     const rows = pickBestObjectArray(data);
     return rows.map(mapProduct).filter(Boolean) as SilpoCatalogHit[];
-  } catch {
+  } catch (e) {
+    if (isAuthError(e)) throw e;
     return [];
   }
 }
@@ -473,9 +319,4 @@ export async function lookupSilpoVariants(query: string, limit = 8): Promise<Sil
   } catch {
     return [];
   }
-}
-
-export async function lookupSilpoPrice(query: string): Promise<SilpoCatalogHit | null> {
-  const hits = await lookupSilpoVariants(query, 1);
-  return hits[0] ?? null;
 }

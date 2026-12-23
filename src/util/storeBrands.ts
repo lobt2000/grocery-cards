@@ -24,8 +24,7 @@ export function containsBrandPhrase(name: string, brand: string): boolean {
   const n = normalizeItemName(name);
   const b = normalizeItemName(brand);
   if (!n || !b) return false;
-  const escaped = b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`, 'i').test(` ${n} `);
+  return ` ${n} `.includes(` ${b} `);
 }
 
 export function findExclusiveBrand(

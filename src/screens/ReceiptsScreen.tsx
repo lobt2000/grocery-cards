@@ -1,15 +1,17 @@
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router';
 import { listReceiptItems, listReceipts, type ReceiptItemRow, type ReceiptRow } from '../db/queries';
+import { Button } from '../components/ui/Button';
+import { useAsyncAction } from '../hooks/useAsyncAction';
 import { t } from '../i18n/uk';
 import { syncAllReceipts } from '../sync/receipts';
 import { colors, radius, spacing, textStyles } from '../theme';
@@ -18,7 +20,7 @@ import { formatMoneyUah } from '../util/units';
 
 type ShopTab = 'all' | 'silpo' | 'atb';
 
-function ReceiptCard({
+const ReceiptCard = memo(function ReceiptCard({
   row,
   open,
   items,
@@ -26,12 +28,13 @@ function ReceiptCard({
 }: {
   row: ReceiptRow;
   open: boolean;
-  items: ReceiptItemRow[];
-  onToggle: () => void;
+  /** null while loading (or when the card is closed). */
+  items: ReceiptItemRow[] | null;
+  onToggle: (id: number) => void;
 }) {
   const accent = row.store === 'silpo' ? colors.silpo : colors.atb;
   return (
-    <Pressable style={[styles.card, { borderLeftColor: accent }]} onPress={onToggle}>
+    <Pressable style={[styles.card, { borderLeftColor: accent }]} onPress={() => onToggle(row.id)}>
       <View style={styles.rowTop}>
         <Text style={[styles.shopBadge, { color: accent }]}>
           {row.store === 'silpo' ? t.stores.silpo : t.stores.atb}
@@ -41,7 +44,9 @@ function ReceiptCard({
       <Text style={styles.date}>{formatDateUk(row.bought_at)}</Text>
       <Text style={styles.meta}>{t.receipts.itemsMeta(row.item_count, open)}</Text>
       {open ? (
-        items.length ? (
+        !items ? (
+          <ActivityIndicator color={colors.muted} />
+        ) : items.length ? (
           items.map((it) => (
             <Text key={it.id} style={styles.item}>
               • {it.name}
@@ -55,67 +60,92 @@ function ReceiptCard({
       ) : null}
     </Pressable>
   );
-}
+});
 
 export function ReceiptsScreen() {
   const [rows, setRows] = useState<ReceiptRow[]>([]);
   const [tab, setTab] = useState<ShopTab>('all');
   const [openId, setOpenId] = useState<number | null>(null);
-  const [items, setItems] = useState<ReceiptItemRow[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [items, setItems] = useState<ReceiptItemRow[] | null>(null);
+  const { busy, msg, setMsg, run } = useAsyncAction();
+  const openRef = useRef<number | null>(null);
+  /** Bumped on every open/close so a slow item query can't fill another receipt. */
+  const itemsRequest = useRef(0);
 
   const silpoCount = useMemo(() => rows.filter((r) => r.store === 'silpo').length, [rows]);
   const atbCount = useMemo(() => rows.filter((r) => r.store === 'atb').length, [rows]);
-  const visible = useMemo(() => {
-    if (tab === 'silpo') return rows.filter((r) => r.store === 'silpo');
-    if (tab === 'atb') return rows.filter((r) => r.store === 'atb');
-    return rows;
-  }, [rows, tab]);
+  const visible = useMemo(
+    () => (tab === 'all' ? rows : rows.filter((r) => r.store === tab)),
+    [rows, tab],
+  );
 
   const load = useCallback(async () => {
     setRows(await listReceipts(300));
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
+  const showError = useCallback(
+    (e: unknown) => setMsg(e instanceof Error ? e.message : String(e)),
+    [setMsg],
   );
 
-  const toggle = async (id: number) => {
-    if (openId === id) {
-      setOpenId(null);
-      setItems([]);
-      return;
-    }
-    setOpenId(id);
-    setItems(await listReceiptItems(id));
-  };
+  useFocusEffect(
+    useCallback(() => {
+      load().catch(showError);
+    }, [load, showError]),
+  );
 
-  const refresh = async () => {
-    setBusy(true);
-    setMsg(null);
-    try {
+  const open = useCallback((id: number | null) => {
+    openRef.current = id;
+    setOpenId(id);
+    setItems(null);
+    return ++itemsRequest.current;
+  }, []);
+
+  const toggle = useCallback(
+    (id: number) => {
+      if (openRef.current === id) {
+        open(null);
+        return;
+      }
+      const request = open(id);
+      listReceiptItems(id).then(
+        (next) => {
+          if (request === itemsRequest.current) setItems(next);
+        },
+        (e) => {
+          if (request !== itemsRequest.current) return;
+          open(null);
+          showError(e);
+        },
+      );
+    },
+    [open, showError],
+  );
+
+  const refresh = () =>
+    run(async () => {
       const result = await syncAllReceipts();
       await load();
       setMsg(result.notes.join('\n'));
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
+
+  const renderItem = useCallback(
+    ({ item }: { item: ReceiptRow }) => (
+      <ReceiptCard
+        row={item}
+        open={openId === item.id}
+        items={openId === item.id ? items : null}
+        onToggle={toggle}
+      />
+    ),
+    [openId, items, toggle],
+  );
 
   const emptyText =
     tab === 'atb' ? t.receipts.emptyAtb : tab === 'silpo' ? t.receipts.emptySilpo : t.receipts.emptyAll;
 
-  return (
-    <ScrollView
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      refreshControl={<RefreshControl refreshing={busy} onRefresh={refresh} tintColor={colors.text} />}
-    >
+  const header = (
+    <>
       <Text style={styles.title}>{t.receipts.title}</Text>
       <Text style={styles.sub}>{t.receipts.subtitle}</Text>
 
@@ -135,8 +165,7 @@ export function ReceiptsScreen() {
               key={tabItem.id}
               onPress={() => {
                 setTab(tabItem.id);
-                setOpenId(null);
-                setItems([]);
+                open(null);
               }}
               style={[styles.tab, active && { backgroundColor: accent + '33', borderColor: accent }]}
             >
@@ -146,29 +175,22 @@ export function ReceiptsScreen() {
         })}
       </View>
 
-      <Pressable style={styles.syncBtn} onPress={refresh} disabled={busy}>
-        {busy ? (
-          <ActivityIndicator color="#111" />
-        ) : (
-          <Text style={styles.syncBtnText}>{t.receipts.syncNow}</Text>
-        )}
-      </Pressable>
+      <Button label={t.receipts.syncNow} busy={busy} onPress={refresh} style={styles.syncBtn} />
       {msg ? <Text style={styles.msg}>{msg}</Text> : null}
+    </>
+  );
 
-      {visible.length === 0 ? (
-        <Text style={styles.empty}>{emptyText}</Text>
-      ) : (
-        visible.map((r) => (
-          <ReceiptCard
-            key={r.id}
-            row={r}
-            open={openId === r.id}
-            items={openId === r.id ? items : []}
-            onToggle={() => void toggle(r.id)}
-          />
-        ))
-      )}
-    </ScrollView>
+  return (
+    <FlatList
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      data={visible}
+      keyExtractor={(r) => String(r.id)}
+      renderItem={renderItem}
+      ListHeaderComponent={header}
+      ListEmptyComponent={<Text style={styles.empty}>{emptyText}</Text>}
+      refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void refresh()} tintColor={colors.text} />}
+    />
   );
 }
 
@@ -188,14 +210,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   tabText: { color: colors.muted, fontWeight: '700', fontSize: 12 },
-  syncBtn: {
-    backgroundColor: colors.ok,
-    borderRadius: radius.md,
-    paddingVertical: spacing.md,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  syncBtnText: { color: '#111', fontWeight: '800' },
+  syncBtn: { marginBottom: 10 },
   msg: { color: colors.warn, marginBottom: 14, fontSize: 12, lineHeight: 18 },
   empty: { color: colors.muted, lineHeight: 20, marginTop: spacing.md },
   card: {
