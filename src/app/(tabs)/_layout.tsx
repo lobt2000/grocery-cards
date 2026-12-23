@@ -3,6 +3,7 @@ import { Tabs } from 'expo-router';
 import type { ComponentProps } from 'react';
 import type { ColorValue } from 'react-native';
 import { ti } from '../../i18n/insights';
+import { ts } from '../../i18n/shopping';
 import { t } from '../../i18n/uk';
 import { colors } from '../../theme';
 
@@ -38,6 +39,10 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="insights"
         options={{ title: ti.title, tabBarIcon: icon('stats-chart', 'stats-chart-outline') }}
+      />
+      <Tabs.Screen
+        name="list"
+        options={{ title: ts.title, tabBarIcon: icon('basket', 'basket-outline') }}
       />
       <Tabs.Screen
         name="proposals"

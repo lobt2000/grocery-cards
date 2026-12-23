@@ -14,6 +14,7 @@ Sideload only — not for Play Store.
 - **Receipts**: SQLite history (`receipts` / `receipt_items`, versioned migrations via `PRAGMA user_version`)
 - **Proposals**: «Часто купую» (star / bookmark / hide), «Мої товари», cross-brand substitutes with an alternatives sheet, cached catalog prices; often-bought items matched to current sales in both stores (parsed names: type, fat %, size, brand; IDF-Jaccard + trigram ranking; ✓/✗ feedback stored in `product_links`)
 - **Insights**: running-low predictions (median purchase interval), monthly spend, personal inflation, Silpo-vs-ATB basket
+- **Shopping list** («Список»): running-low items + your own, tick into «У кошику», long-press «не потрібно», cached Silpo/ATB sale badges and a store filter — fully offline (`shopping_items`, migration v5)
 - **Sale notifications**: local only (`expo-notifications` + `expo-background-task`), immediate + morning digest
 
 ## Structure

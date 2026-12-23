@@ -1,0 +1,192 @@
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Button } from '../components/ui/Button';
+import { TextField } from '../components/ui/TextField';
+import { useShoppingList } from '../hooks/useShoppingList';
+import { ts } from '../i18n/shopping';
+import { t } from '../i18n/uk';
+import type { SaleBadge, ShoppingFilter, ShoppingRow } from '../shopping/list';
+import { colors, radius, spacing, textStyles, tint } from '../theme';
+import { formatMoneyUah } from '../util/units';
+
+const STORE = {
+  silpo: { label: t.stores.silpo, color: colors.silpo },
+  atb: { label: t.stores.atb, color: colors.atb },
+} as const;
+
+const FILTERS: { key: ShoppingFilter; label: string; color: string }[] = [
+  { key: 'all', label: ts.filterAll, color: colors.primary },
+  { key: 'silpo', label: STORE.silpo.label, color: colors.silpo },
+  { key: 'atb', label: STORE.atb.label, color: colors.atb },
+];
+
+function badgeText(b: SaleBadge): string {
+  const base = `${STORE[b.store].label} · ${ts.onSale}`;
+  return b.cents ? `${base} ${formatMoneyUah(b.cents)}` : base;
+}
+
+export function ShoppingListScreen() {
+  const list = useShoppingList();
+  const [text, setText] = useState('');
+
+  const submit = () => {
+    const value = text;
+    if (!value.trim()) return;
+    setText('');
+    void list.add(value);
+  };
+
+  const sections = [
+    { key: 'toBuy', title: ts.toBuy, data: list.toBuy },
+    ...(list.inBasket.length ? [{ key: 'inBasket', title: ts.inBasket, data: list.inBasket }] : []),
+  ];
+
+  const emptyText = !list.hasHistory
+    ? ts.emptyNoHistory
+    : list.filter === 'all'
+      ? ts.emptyNothing
+      : ts.emptyFilter;
+
+  const renderRow = ({ item }: { item: ShoppingRow }) => (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: item.checked }}
+      onPress={() => void list.toggle(item)}
+      onLongPress={item.source === 'auto' && !item.checked ? () => void list.snooze(item) : undefined}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    >
+      <Ionicons
+        name={item.checked ? 'checkmark-circle' : 'ellipse-outline'}
+        size={26}
+        color={item.checked ? colors.primary : colors.muted}
+      />
+      <View style={styles.rowBody}>
+        <Text style={[styles.name, item.checked && styles.done]} numberOfLines={2}>
+          {item.title}
+        </Text>
+        {item.subtitle ? <Text style={styles.meta}>{item.subtitle}</Text> : null}
+        {item.sales.length ? (
+          <View style={styles.badges}>
+            {item.sales.map((b) => (
+              <Text
+                key={b.store}
+                style={[styles.badge, { color: STORE[b.store].color, backgroundColor: tint(STORE[b.store].color) }]}
+              >
+                {badgeText(b)}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+
+  const header = (
+    <View>
+      <View style={styles.addRow}>
+        <TextField
+          value={text}
+          onChangeText={setText}
+          placeholder={ts.addPlaceholder}
+          returnKeyType="done"
+          onSubmitEditing={submit}
+          style={styles.input}
+        />
+        <Button label={ts.add} onPress={submit} disabled={!text.trim()} style={styles.addButton} />
+      </View>
+      <View style={styles.filters}>
+        {FILTERS.map((f) => {
+          const active = list.filter === f.key;
+          return (
+            <Pressable
+              key={f.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => list.setFilter(f.key)}
+              style={[styles.chip, active && { borderColor: f.color, backgroundColor: tint(f.color) }]}
+            >
+              <Text style={[styles.chipText, active && { color: f.color }]}>{f.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={styles.hint}>{ts.snoozeHint}</Text>
+      {list.error ? <Text style={styles.error}>{list.error}</Text> : null}
+    </View>
+  );
+
+  if (list.loading) {
+    return (
+      <View style={[styles.root, styles.center]}>
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  return (
+    <SectionList
+      style={styles.root}
+      contentContainerStyle={styles.content}
+      sections={sections}
+      keyExtractor={(r) => r.key}
+      renderItem={renderRow}
+      ListHeaderComponent={header}
+      keyboardShouldPersistTaps="handled"
+      stickySectionHeadersEnabled={false}
+      renderSectionHeader={({ section }) => <Text style={styles.section}>{section.title}</Text>}
+      renderSectionFooter={({ section }) =>
+        section.key === 'toBuy' && section.data.length === 0 ? <Text style={styles.empty}>{emptyText}</Text> : null
+      }
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.bg },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  content: { padding: spacing.xl, paddingBottom: 48 },
+  addRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
+  input: { flex: 1 },
+  addButton: { minHeight: 50 },
+  filters: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
+  chip: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chipText: { color: colors.muted, fontWeight: '700' },
+  hint: { ...textStyles.caption, marginBottom: spacing.sm },
+  error: { color: colors.danger, marginBottom: spacing.sm },
+  section: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: spacing.md, marginBottom: 10 },
+  row: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: spacing.sm,
+  },
+  pressed: { opacity: 0.7 },
+  rowBody: { flex: 1 },
+  name: { color: colors.text, fontWeight: '700', fontSize: 15 },
+  done: { color: colors.muted, textDecorationLine: 'line-through' },
+  meta: { ...textStyles.caption, marginTop: 2 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
+  badge: {
+    fontSize: 12,
+    fontWeight: '700',
+    paddingVertical: 2,
+    paddingHorizontal: 8,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+  },
+  empty: { color: colors.muted, lineHeight: 20, marginBottom: spacing.lg },
+});
