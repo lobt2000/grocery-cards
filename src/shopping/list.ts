@@ -71,7 +71,9 @@ export function buildShoppingList(input: {
   );
   const toBuy: ShoppingRow[] = [];
   const inBasket: ShoppingRow[] = [];
-  const pendingAuto = new Set<string>();
+  // Every running-low name covers its manual twin, whether the auto row is to buy, in the basket,
+  // snoozed or hidden after a tick — otherwise ticking the auto row would surface the twin unticked.
+  const coveredByAuto = new Set(input.predictions.filter((p) => p.runningLow).map((p) => p.name));
 
   for (const p of input.predictions) {
     if (!p.runningLow) continue;
@@ -97,12 +99,11 @@ export function buildShoppingList(input: {
       if (today < addDays(tickDay, Math.round(p.gapDays * RUNNING_LOW_RATIO))) continue;
     }
     toBuy.push(row);
-    pendingAuto.add(p.name);
   }
 
   for (const s of input.state) {
     if (s.source !== 'manual') continue;
-    if (!s.checkedAt && pendingAuto.has(s.normName)) continue;
+    if (coveredByAuto.has(s.normName)) continue;
     const row: ShoppingRow = {
       key: `manual:${s.normName}`,
       normName: s.normName,

@@ -122,3 +122,19 @@ test('a manual item duplicating an unticked auto item is dropped', () => {
   const r = build({ predictions: [pred(MILK, 1)], state: [manual('молоко ферма 2,5%')] });
   assert.deepEqual(r.toBuy.map((x) => x.key), [`auto:${MILK}`]);
 });
+
+test('a manual twin stays hidden while its auto row is ticked', () => {
+  const r = build({
+    predictions: [pred(MILK, 1)],
+    state: [auto(MILK, { checkedAt: daysAgo(0) }), manual('молоко ферма 2,5%')],
+  });
+  assert.deepEqual(r.toBuy, []);
+  assert.deepEqual(r.inBasket.map((x) => x.key), [`auto:${MILK}`]);
+});
+
+test('a manual twin stays hidden while its auto row is snoozed or hidden after a tick', () => {
+  for (const st of [auto(MILK, { snoozedUntil: '2026-12-30' }), auto(MILK, { checkedAt: daysAgo(3) })]) {
+    const r = build({ predictions: [pred(MILK, 1, 10)], state: [st, manual('молоко ферма 2,5%')] });
+    assert.deepEqual([r.toBuy, r.inBasket], [[], []]);
+  }
+});

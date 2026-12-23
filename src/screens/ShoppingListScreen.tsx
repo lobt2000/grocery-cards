@@ -119,7 +119,11 @@ export function ShoppingListScreen() {
   if (list.loading) {
     return (
       <View style={[styles.root, styles.center]}>
-        <ActivityIndicator color={colors.primary} />
+        {list.error ? (
+          <Text style={[styles.error, styles.padded]}>{list.error}</Text>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
       </View>
     );
   }
@@ -160,6 +164,7 @@ const styles = StyleSheet.create({
   chipText: { color: colors.muted, fontWeight: '700' },
   hint: { ...textStyles.caption, marginBottom: spacing.sm },
   error: { color: colors.danger, marginBottom: spacing.sm },
+  padded: { padding: spacing.xl, textAlign: 'center' },
   section: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: spacing.md, marginBottom: 10 },
   row: {
     minHeight: 56,

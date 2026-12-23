@@ -87,3 +87,17 @@ test('snoozeAuto stores the day and clears a tick', async () => {
   assert.equal(row.snoozedUntil, '2026-12-30');
   assert.equal(row.checkedAt, null);
 });
+
+test('ticking an auto item also ticks its manual twin (so midnight purge clears it)', async () => {
+  const { db } = await fresh();
+  await addManualItem(db, 'хліб', DAY1);
+  await setChecked(db, { source: 'auto', normName: 'хліб', displayName: 'ХЛІБ' }, true, DAY1);
+  const rows = await loadShoppingState(db);
+  assert.deepEqual(
+    rows.map((r) => [r.source, r.checkedAt]),
+    [
+      ['manual', DAY1.toISOString()],
+      ['auto', DAY1.toISOString()],
+    ],
+  );
+});

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { countReceipts, getDb, withWriteLock } from '../db/database';
@@ -32,6 +33,14 @@ const write = (fn: (db: SQLiteDatabase) => Promise<unknown>) =>
     await fn(await getDb());
   });
 
+/**
+ * Read user state through the write lock: it then runs after every tick/add already queued, so a
+ * slow focus reload can never put back the state from before a tap.
+ */
+const readState = () => withWriteLock(async () => loadShoppingState(await getDb()));
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /** Snooze length when an item has no known gap (manual rows can't be snoozed anyway). */
 const DEFAULT_SNOOZE_DAYS = 7;
 
@@ -46,29 +55,36 @@ export function useShoppingList() {
   const load = useCallback(async () => {
     const id = ++request.current;
     const at = new Date();
-    await write((db) => purgeShopping(db, at));
-    const db = await getDb();
-    const [predictions, sales, state, receipts] = await Promise.all([
+    // Housekeeping only: a failed purge must not block the list.
+    await write((db) => purgeShopping(db, at)).catch((e) => console.warn('[shopping] purge failed', e));
+    const [predictions, sales, receipts] = await Promise.all([
       getPurchasePredictions({ maxRatio: 3, today: at }),
       // The sale snapshot is optional: without it the list just has no badges.
       loadSnapshot().catch(() => [] as SaleSnapshotRow[]),
-      loadShoppingState(db),
       countReceipts(),
     ]);
+    const state = await readState();
     if (id !== request.current) return;
+    setError(null);
     setNow(at);
     setSrc({ predictions, sales, state, hasHistory: receipts > 0 });
   }, []);
 
   const reloadState = useCallback(async () => {
-    const state = await loadShoppingState(await getDb());
+    const state = await readState();
     setNow(new Date());
     setSrc((s) => (s ? { ...s, state } : s));
   }, []);
 
   useFocusEffect(
     useCallback(() => {
-      load().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      const reload = () => load().catch((e) => setError(message(e)));
+      void reload();
+      // Back from the background (e.g. the next morning): new day, new predictions, purge.
+      const sub = AppState.addEventListener('change', (s) => {
+        if (s === 'active') void reload();
+      });
+      return () => sub.remove();
     }, [load]),
   );
 
@@ -82,8 +98,9 @@ export function useShoppingList() {
       try {
         await write(fn);
         await reloadState();
+        setError(null);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(message(e));
       }
     },
     [reloadState],

@@ -63,6 +63,14 @@ export async function setChecked(
     at,
     now.toISOString(),
   );
+  if (checked && row.source === 'auto') {
+    // A manual twin of the same item is bought too: tick it so the midnight purge clears it.
+    await db.runAsync(
+      `UPDATE shopping_items SET checked_at = ? WHERE source = 'manual' AND norm_name = ? AND checked_at IS NULL`,
+      at,
+      row.normName,
+    );
+  }
 }
 
 /** «Не потрібно»: hide an auto item until `untilDay` ('YYYY-MM-DD'); clears a tick. */
