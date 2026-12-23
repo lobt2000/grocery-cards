@@ -37,6 +37,7 @@
       ],
       "expo-status-bar",
       "expo-router",
+      "./plugins/withLauncherShortcuts",
       [
         "react-native-android-widget",
         {
