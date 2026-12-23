@@ -25,6 +25,10 @@ export async function presentImmediate(changes: SaleChange[]): Promise<boolean> 
   return present(IMMEDIATE_TITLE, formatImmediateBody(changes));
 }
 
+export function presentMonthly(title: string, body: string): Promise<boolean> {
+  return present(title, body);
+}
+
 export async function presentDigest(count: number, names: string[]): Promise<boolean> {
   if (count <= 0) return false;
   return present(DIGEST_TITLE, formatDigestBody(count, names));

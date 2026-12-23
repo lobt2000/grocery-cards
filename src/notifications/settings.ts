@@ -4,7 +4,7 @@ import type { NotifySettings } from './types';
 export type { NotifySettings } from './types';
 
 const KEY = 'saleNotify.settings.v1';
-const DEFAULTS: NotifySettings = { immediate: false, digest: false, prompted: false };
+const DEFAULTS: NotifySettings = { immediate: false, digest: false, monthly: true, prompted: false };
 
 /** Never throws: unreadable storage means "everything off". */
 export async function getNotifySettings(): Promise<NotifySettings> {

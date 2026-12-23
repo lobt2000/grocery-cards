@@ -5,6 +5,7 @@ import { getAtbBearer } from '../atb/auth';
 import { fetchAtbLoyaltyCodeWithFreshness } from '../atb/profile';
 import { t } from '../i18n/uk';
 import { runSaleNotifyCycle } from '../notifications/runner';
+import { runMonthlySummary } from '../notifications/monthlyRunner';
 import { CARD_SOURCE_MANUAL, secrets } from '../storage/secrets';
 import { fetchAndStoreSilpoLoyaltyCard } from '../silpo/mcpClient';
 import { syncAllReceipts } from '../sync/receipts';
@@ -117,6 +118,8 @@ export function useHomeCards() {
 
   useFocusEffect(
     useCallback(() => {
+      // Once a month, on the first open after the 1st (backup for the background task).
+      void runMonthlySummary();
       load()
         .then(autoRefreshCodes)
         .catch((e) => setSyncMsg(errorText(e)));

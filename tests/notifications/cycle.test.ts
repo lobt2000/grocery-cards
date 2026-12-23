@@ -26,7 +26,7 @@ function fake(overrides: Partial<CycleDeps> = {}) {
   };
   const deps: CycleDeps = {
     now: () => new Date('2026-12-08T09:00:00'),
-    getSettings: async () => ({ immediate: true, digest: true, prompted: true }),
+    getSettings: async () => ({ immediate: true, digest: true, monthly: false, prompted: true }),
     getPermissionGranted: async () => true,
     syncReceipts: async () => {
       state.synced++;
@@ -63,7 +63,7 @@ test('first run sends both, second run sends nothing', async () => {
 
 test('disabled or unpermitted does nothing', async () => {
   for (const override of [
-    { getSettings: async () => ({ immediate: false, digest: false, prompted: true }) },
+    { getSettings: async () => ({ immediate: false, digest: false, monthly: false, prompted: true }) },
     { getPermissionGranted: async () => false },
   ]) {
     const { deps, state } = fake(override);

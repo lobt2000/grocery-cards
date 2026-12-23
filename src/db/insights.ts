@@ -72,6 +72,11 @@ async function loadPurchases(): Promise<PurchaseRow[]> {
   return out;
 }
 
+/** All priced/unpriced purchase lines with parsed days (for the monthly summary). */
+export function getPurchaseRows(): Promise<PurchaseRow[]> {
+  return loadPurchases();
+}
+
 export async function getPurchasePredictions(
   opts?: PredictionOptions,
 ): Promise<PurchasePrediction[]> {

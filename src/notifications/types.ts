@@ -20,5 +20,7 @@ export type SaleNotifyMeta = {
 export type NotifySettings = {
   immediate: boolean;
   digest: boolean;
+  /** «Підсумок місяця» on the 1st. Default on. */
+  monthly: boolean;
   prompted: boolean;
 };

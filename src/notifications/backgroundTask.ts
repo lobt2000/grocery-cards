@@ -2,6 +2,7 @@ import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { refreshCardsWidget } from '../widget/refresh';
+import { runMonthlySummary } from './monthlyRunner';
 import { getNotifyPermissionGranted } from './permissions';
 import { runSaleNotifyCycle } from './runner';
 import { getNotifySettings, type NotifySettings } from './settings';
@@ -13,6 +14,7 @@ const MINIMUM_INTERVAL_MINUTES = 60;
 TaskManager.defineTask(SALE_NOTIFY_TASK, async () => {
   try {
     await runSaleNotifyCycle();
+    await runMonthlySummary();
     await refreshCardsWidget();
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch (e) {
@@ -41,7 +43,7 @@ export async function unregisterSaleNotifyTask(): Promise<void> {
 export async function syncBackgroundRegistration(settings?: NotifySettings): Promise<void> {
   try {
     const s = settings ?? (await getNotifySettings());
-    if ((s.immediate || s.digest) && (await getNotifyPermissionGranted())) {
+    if ((s.immediate || s.digest || s.monthly) && (await getNotifyPermissionGranted())) {
       await registerSaleNotifyTask();
     } else {
       await unregisterSaleNotifyTask();

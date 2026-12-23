@@ -7,6 +7,7 @@ import { useNotifySettings } from './useNotifySettings';
 const ROWS = [
   { key: 'immediate', label: tn.notify.immediate },
   { key: 'digest', label: tn.notify.digest },
+  { key: 'monthly', label: tn.notify.monthly },
 ] as const;
 
 export function NotifySettingsBox() {

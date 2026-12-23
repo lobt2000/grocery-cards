@@ -10,6 +10,8 @@ import {
   type NotifySettings,
 } from '../../notifications/settings';
 
+export type NotifyKey = 'immediate' | 'digest' | 'monthly';
+
 export type NotifyState = {
   settings: NotifySettings | null;
   granted: boolean;
@@ -17,7 +19,7 @@ export type NotifyState = {
   unavailable: boolean;
   saving: boolean;
   error: string | null;
-  toggle: (key: 'immediate' | 'digest', value: boolean) => void;
+  toggle: (key: NotifyKey, value: boolean) => void;
 };
 
 export function useNotifySettings(): NotifyState {
@@ -118,7 +120,7 @@ export function useNotifySettings(): NotifyState {
   }, [load]);
 
   const toggle = useCallback(
-    (key: 'immediate' | 'digest', value: boolean) => {
+    (key: NotifyKey, value: boolean) => {
       void run(async () => {
         if (value) {
           const ok = await ensureNotifyPermissions();
