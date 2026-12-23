@@ -25,7 +25,8 @@ export async function presentImmediate(changes: SaleChange[]): Promise<boolean> 
   return present(IMMEDIATE_TITLE, formatImmediateBody(changes));
 }
 
-export function presentMonthly(title: string, body: string): Promise<boolean> {
+/** Any single text notification (monthly summary, price alert). */
+export function presentText(title: string, body: string): Promise<boolean> {
   return present(title, body);
 }
 

@@ -23,9 +23,11 @@ import {
 import { MineRow } from '../components/proposals/MineRow';
 import { NotifySettingsBox } from '../components/proposals/NotifySettingsBox';
 import { OftenCard } from '../components/proposals/OftenCard';
+import { PriceAlertSheet } from '../components/proposals/PriceAlertSheet';
 import { SaleCard } from '../components/proposals/SaleCard';
 import { styles } from '../components/proposals/styles';
 import { Toast } from '../components/proposals/Toast';
+import { usePriceAlerts } from '../hooks/usePriceAlerts';
 import { useProposals } from '../hooks/useProposals';
 import type { ItemStat } from '../db/frequency';
 import { t } from '../i18n/uk';
@@ -63,10 +65,13 @@ export function ProposalsScreen() {
     overrides,
     toast,
     hideToast,
+    showToast,
     onVerdict,
     scanOffers,
     loadOftenPrices,
   } = useProposals();
+  const priceAlerts = usePriceAlerts(showToast);
+  const { alertFor, open: openAlert } = priceAlerts;
   const [tab, setTab] = useState<Tab>('sales');
   const [query, setQuery] = useState('');
   const [picker, setPicker] = useState<PickerState | null>(null);
@@ -185,6 +190,8 @@ export function ProposalsScreen() {
               onCopied={setMsg}
               onVerdict={onVerdict}
               onPick={pickFromSale}
+              alertCents={alertFor(m)}
+              onAlert={openAlert}
             />
           );
         }
@@ -218,6 +225,8 @@ export function ProposalsScreen() {
       onBookmark,
       onRemove,
       onStar,
+      alertFor,
+      openAlert,
     ],
   );
 
@@ -303,6 +312,13 @@ export function ProposalsScreen() {
         windowSize={7}
       />
       <AlternativesSheet picker={picker} onSelect={selectVariant} onClose={closePicker} />
+      <PriceAlertSheet
+        key={priceAlerts.target?.key ?? 'closed'}
+        target={priceAlerts.target}
+        onSave={(target, cents) => void priceAlerts.save(target, cents)}
+        onRemove={(target) => void priceAlerts.remove(target)}
+        onClose={priceAlerts.close}
+      />
       <Toast toast={toast} onHide={hideToast} />
     </View>
   );

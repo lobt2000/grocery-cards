@@ -4,7 +4,7 @@ import { getMonthlySpend, getPurchaseRows } from '../db/insights';
 import { singleFlight } from '../util/singleFlight';
 import { buildMonthlySummary, previousMonthKey, topItemsForMonth } from './monthly';
 import { getNotifyPermissionGranted } from './permissions';
-import { presentMonthly } from './presenter';
+import { presentText } from './presenter';
 import { getNotifySettings } from './settings';
 
 const LAST_SENT_KEY = 'monthlySummary.lastMonth.v1';
@@ -30,7 +30,7 @@ export function runMonthlySummary(now: Date = new Date()): Promise<boolean> {
       if (!probe) return false;
       const topItems = topItemsForMonth(await getPurchaseRows(), probe.month, 3);
       const summary = buildMonthlySummary({ spend, topItems, now, lastSentMonth })!;
-      if (!(await presentMonthly(summary.title, summary.body))) return false;
+      if (!(await presentText(summary.title, summary.body))) return false;
       await AsyncStorage.setItem(LAST_SENT_KEY, summary.month);
       return true;
     } catch (e) {

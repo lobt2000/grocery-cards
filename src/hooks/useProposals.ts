@@ -272,6 +272,7 @@ export function useProposals() {
     overrides,
     toast,
     hideToast,
+    showToast,
     onVerdict,
     scanOffers,
     loadOftenPrices,

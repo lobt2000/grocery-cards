@@ -3,6 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import { refreshCardsWidget } from '../widget/refresh';
 import { runMonthlySummary } from './monthlyRunner';
+import { loadPriceAlerts } from './priceAlertStore';
 import { getNotifyPermissionGranted } from './permissions';
 import { runSaleNotifyCycle } from './runner';
 import { getNotifySettings, type NotifySettings } from './settings';
@@ -43,7 +44,8 @@ export async function unregisterSaleNotifyTask(): Promise<void> {
 export async function syncBackgroundRegistration(settings?: NotifySettings): Promise<void> {
   try {
     const s = settings ?? (await getNotifySettings());
-    if ((s.immediate || s.digest || s.monthly) && (await getNotifyPermissionGranted())) {
+    const wanted = s.immediate || s.digest || s.monthly || (await loadPriceAlerts()).length > 0;
+    if (wanted && (await getNotifyPermissionGranted())) {
       await registerSaleNotifyTask();
     } else {
       await unregisterSaleNotifyTask();
