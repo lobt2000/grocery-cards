@@ -1,6 +1,7 @@
 /** Ручні вердикти користувача: «це той самий товар» / «не той». */
 import type { ProductLink, ProductLinkVerdict } from '../sync/saleMatches/links';
 import { getDb, withWriteLock } from './database';
+import { PRODUCT_LINKS_DDL } from './productLinksSchema';
 
 export type { ProductLink, ProductLinkVerdict };
 
@@ -11,16 +12,7 @@ let tableReady = false;
 async function createTable() {
   const db = await getDb();
   if (!tableReady) {
-    await db.execAsync(`
-      CREATE TABLE IF NOT EXISTS product_links (
-        item_norm TEXT NOT NULL,
-        store TEXT NOT NULL,
-        external_key TEXT NOT NULL,
-        verdict TEXT NOT NULL CHECK (verdict IN ('confirmed', 'rejected')),
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (item_norm, store, external_key)
-      );
-    `);
+    await db.execAsync(PRODUCT_LINKS_DDL);
     tableReady = true;
   }
   return db;

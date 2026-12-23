@@ -1,5 +1,6 @@
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { BackupSection } from '../components/BackupSection';
 import { LoyaltyCode } from '../components/LoyaltyCode';
 import { useHomeCards } from '../hooks/useHomeCards';
 import { t } from '../i18n/uk';
@@ -88,6 +89,8 @@ export function HomeScreen() {
 
       {busy ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.md }} /> : null}
       {syncMsg ? <Text style={styles.sync}>{syncMsg}</Text> : null}
+
+      <BackupSection />
     </ScrollView>
   );
 }
