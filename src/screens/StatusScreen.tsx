@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { probeAtbCatalog } from '../atb/catalog';
 import { countReceipts, getSyncState } from '../db/database';
 import { t } from '../i18n/uk';
 import { getDiagnostics } from '../sync/diagnostics';
@@ -23,6 +24,7 @@ export function StatusScreen() {
         const atbSync = await getSyncState('atb');
         const silpoCount = await countReceipts('silpo');
         const atbCount = await countReceipts('atb');
+        const atbCatalog = await probeAtbCatalog();
         setLines([
           t.status.silpoCard(Boolean(silpoCard)),
           t.status.silpoLogin(Boolean(silpoToken)),
@@ -35,6 +37,7 @@ export function StatusScreen() {
           t.status.atbReceipts(atbCount),
           t.status.atbLastOk(atbSync?.last_ok_at ?? '—'),
           t.status.atbLastErr(atbSync?.last_error ?? '—'),
+          t.status.atbCatalog(atbCatalog.ok, atbCatalog.detail),
         ]);
         const d = await getDiagnostics();
         setDiags(d.map((x) => `[${x.store}] ${x.at.slice(11, 19)} ${x.summary}`));

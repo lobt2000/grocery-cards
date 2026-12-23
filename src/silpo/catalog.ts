@@ -1,7 +1,7 @@
 import { getValidAccessToken } from './mcpAuth';
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { pickBestObjectArray } from '../util/jsonShape';
-import { collectProductKeys, extractPriceCents } from '../util/match';
+import { collectProductKeys, extractPriceCents, isPlausibleShelfPriceCents } from '../util/match';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
 import { catalogHitAcceptable, exclusiveStoreForName } from '../util/storeBrands';
 import {
@@ -305,9 +305,21 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     extractPriceCents({
       price: o.displayOldPrice,
     });
+  // specialPrices type "every" = «кожна N-та за 0.19» — це НЕ shelf price пляшки.
   const special = Array.isArray(o.specialPrices) ? o.specialPrices[0] : null;
+  const specialObj =
+    special && typeof special === 'object' && !Array.isArray(special)
+      ? (special as Record<string, unknown>)
+      : null;
+  const specialType = typeof specialObj?.type === 'string' ? specialObj.type : null;
   const promoCents = special ? extractPriceCents(special) : null;
-  const now = promoCents ?? priceCents;
+  const useSpecialPromo =
+    promoCents != null &&
+    priceCents != null &&
+    promoCents < priceCents &&
+    specialType !== 'every' &&
+    isPlausibleShelfPriceCents(promoCents, { lastPriceCents: priceCents });
+  const now = useSpecialPromo ? promoCents : priceCents;
   const brandRaw =
     o.brandTitle ?? o.brand ?? o.brandName ?? o.trademark ?? o.producer ?? o.companyName;
   const brand =
@@ -332,8 +344,9 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     oldPriceCents: old,
     productKeys: collectProductKeys(row),
     onSale:
-      (promoCents != null && priceCents != null && promoCents < priceCents) ||
-      (old != null && now != null && now < old),
+      useSpecialPromo ||
+      (old != null && now != null && now < old) ||
+      (specialType === 'every' && promoCents != null && priceCents != null),
     title: name,
     imageUrl,
     byWeight: pack.byWeight,
@@ -409,7 +422,7 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
   const queries = expandSearchQueries(q);
   const fetchLimit = Math.max(limit * 3, 16);
   const batches = await Promise.all(
-    queries.slice(0, 3).map(async (sq) => {
+    queries.slice(0, 4).map(async (sq) => {
       try {
         return await fetchSilpoEcomRaw(sq, fetchLimit);
       } catch {

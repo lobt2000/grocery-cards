@@ -43,11 +43,44 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
           atb_count INTEGER NOT NULL DEFAULT 0,
           product_key TEXT
         );
+        CREATE TABLE IF NOT EXISTS often_buy_cache (
+          norm_name TEXT NOT NULL,
+          store TEXT NOT NULL CHECK (store IN ('silpo', 'atb')),
+          variants_json TEXT NOT NULL DEFAULT '[]',
+          is_miss INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (norm_name, store)
+        );
       `);
+      await migrateSchema(db);
       return db;
     })();
   }
   return dbPromise;
+}
+
+async function migrateSchema(db: SQLite.SQLiteDatabase): Promise<void> {
+  const cols = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(item_stats)`);
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('pinned_at')) {
+    await db.execAsync(`ALTER TABLE item_stats ADD COLUMN pinned_at TEXT`);
+  }
+  if (!names.has('starred_at')) {
+    await db.execAsync(`ALTER TABLE item_stats ADD COLUMN starred_at TEXT`);
+  }
+  if (!names.has('bookmarked_at')) {
+    await db.execAsync(`ALTER TABLE item_stats ADD COLUMN bookmarked_at TEXT`);
+  }
+  if (!names.has('hidden_from_often_at')) {
+    await db.execAsync(`ALTER TABLE item_stats ADD COLUMN hidden_from_often_at TEXT`);
+  }
+  // One-time: old pin → star (bookmark not inferred)
+  await db.execAsync(`
+    UPDATE item_stats
+    SET starred_at = pinned_at
+    WHERE pinned_at IS NOT NULL
+      AND (starred_at IS NULL OR starred_at = '')
+  `);
 }
 
 export type StoreId = 'silpo' | 'atb';

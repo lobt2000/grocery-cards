@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import QRCode from 'react-native-qrcode-svg';
+import { TillCode } from '../components/TillCode';
 import { clearAtbAuth, getAtbBearer, requestAtbOtp, verifyAtbOtp } from '../atb/auth';
 import { fetchAndStoreAtbLoyaltyCode } from '../atb/profile';
 import { syncAtbReceipts } from '../atb/receipts';
@@ -170,7 +170,7 @@ export function AtbSetupScreen({ navigation }: Props) {
       {savedQr ? (
         <View style={styles.qrBox}>
           <Text style={styles.qrLabel}>{t.atbSetup.yourQr}</Text>
-          <QRCode value={savedQr} size={180} backgroundColor="#fff" color="#111" />
+          <TillCode store="atb" value={savedQr} size={180} />
           <Text style={styles.hint} numberOfLines={2}>
             {savedQr.length > 36 ? `${savedQr.slice(0, 18)}…${savedQr.slice(-12)}` : savedQr}
           </Text>

@@ -175,22 +175,49 @@ function isChickenFilletQuery(stems: Set<string>): boolean {
   return hasStem(stems, 'філе') && (hasStem(stems, 'куряч') || hasStem(stems, 'курк'));
 }
 
+/** Pack / truncated processing from receipts — optional for overlap ratio. */
+function isNoiseStem(stem: string): boolean {
+  if (/^\d+$/.test(stem) || /^\d+(г|кг|мл|л|шт)$/i.test(stem)) return true;
+  if (
+    stem.startsWith('швидкоз') ||
+    stem.startsWith('заморож') ||
+    stem.startsWith('охолодж') ||
+    stem.startsWith('фасован')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function packDigits(stem: string): string | null {
+  const m = stem.match(/^(\d+)/);
+  return m ? m[1] : null;
+}
+
+function stemsMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  const da = packDigits(a);
+  const db = packDigits(b);
+  return Boolean(da && db && da === db);
+}
+
 function coreOverlap(queryStems: Set<string>, hitStems: Set<string>): { hit: number; ratio: number } {
+  const all = Array.from(queryStems);
+  const required = all.filter((t) => !isNoiseStem(t));
+  const pool = required.length ? required : all;
   let hit = 0;
-  for (const t of queryStems) {
-    if (hitStems.has(t)) {
-      hit += 1;
-      continue;
-    }
-    // мʼякий збіг префікса стемів
+  for (const t of pool) {
+    let matched = false;
     for (const h of hitStems) {
-      if (t.length >= 4 && h.length >= 4 && (h.startsWith(t) || t.startsWith(h))) {
-        hit += 1;
+      if (stemsMatch(t, h)) {
+        matched = true;
         break;
       }
     }
+    if (matched) hit += 1;
   }
-  return { hit, ratio: queryStems.size ? hit / queryStems.size : 0 };
+  return { hit, ratio: pool.length ? hit / pool.length : 0 };
 }
 
 export type RelevanceResult = {
@@ -284,6 +311,36 @@ export function scoreProductRelevance(queryName: string, hitName: string): Relev
     }
   }
 
+  // Варіант смаку/рецепту з запиту (гавайська ≠ мексиканська) має бути в хіті
+  const variantMarkers = [
+    'гавайськ',
+    'мексикан',
+    'італій',
+    'итальян',
+    'іспан',
+    'испан',
+    'тайськ',
+    'техас',
+    'мароккан',
+    'грецьк',
+    'американ',
+    'spanish',
+    'italian',
+    'thai',
+  ];
+  for (const m of variantMarkers) {
+    const qHas =
+      qNorm.includes(m) ||
+      Array.from(qStems).some((s) => s.startsWith(m) || m.startsWith(s));
+    if (!qHas) continue;
+    const hHas =
+      hNorm.includes(m) ||
+      Array.from(hStems).some((s) => s.startsWith(m) || m.startsWith(s));
+    if (!hHas) {
+      return { ok: false, score: 0, reason: 'variant-mismatch' };
+    }
+  }
+
   const { hit, ratio } = coreOverlap(qStems, hStems);
 
   // Точне / майже точне входження цілої нормалізованої назви
@@ -326,8 +383,39 @@ export function scoreProductRelevance(queryName: string, hitName: string): Relev
 export function expandSearchQueries(query: string): string[] {
   const q = query.trim();
   const n = normalizeItemName(q);
-  const out: string[] = [q];
-  if (!n) return out;
+  const out: string[] = [];
+  if (!n) return q ? [q] : out;
+
+  // Без фасовки / обробки — коротші запити краще ранжує вітрина Сільпо
+  // (повне «суміш овочева 400 г … швидкоз» ховає VICI «Гавайська»).
+  // Увага: \w не покриває кирилицю; \b після цифр «зʼїдає» лише число без «г».
+  const withoutNoise = n
+    .replace(/\b\d+(?:\s*(?:г|кг|мл|л|шт))?(?=\s|$)/gi, ' ')
+    .replace(
+      /(?:^|\s)(?:швидкозаморож|швидкоз|заморожен|заморож|охолодж)[а-яіїєґa-z]*(?=\s|$)/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const contentTok = withoutNoise
+    .split(' ')
+    .filter((t) => t.length >= 2 && !isNoiseStem(stemUk(t)) && t !== 'г');
+  // Сільпо: «гавайська» знаходить VICI; «суміш гавайська» ховає її за NAN/горіхами.
+  const distinctive = contentTok[contentTok.length - 1];
+  if (distinctive && distinctive.length >= 5) {
+    out.push(distinctive);
+    if (contentTok.length >= 2) {
+      out.push(`${contentTok[contentTok.length - 2]} ${distinctive}`);
+    }
+  }
+  if (contentTok.length >= 2) {
+    out.push(`${contentTok[0]} ${contentTok[contentTok.length - 1]}`);
+  }
+  if (contentTok.length >= 3) {
+    out.push(`${contentTok[0]} ${contentTok[1]} ${contentTok[contentTok.length - 1]}`);
+  }
+  if (withoutNoise && withoutNoise !== n) out.push(withoutNoise);
+  out.push(q);
 
   if (n === 'банан' || n.startsWith('банан ')) {
     out.push('банани', 'банан кг');

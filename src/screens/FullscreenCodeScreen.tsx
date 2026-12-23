@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
-import QRCode from 'react-native-qrcode-svg';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { TillCode } from '../components/TillCode';
 import { t } from '../i18n/uk';
 import type { RootStackParamList } from '../navigation';
 import { colors, spacing } from '../theme';
@@ -36,7 +36,7 @@ export function FullscreenCodeScreen({ navigation, route }: Props) {
     <Pressable style={styles.root} onPress={() => navigation.goBack()}>
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
       <View style={styles.qr}>
-        <QRCode value={payload} size={280} backgroundColor="#fff" color="#111" />
+        <TillCode store={store} value={payload} size={280} />
       </View>
       <Text style={styles.payload}>{payload}</Text>
       <Text style={styles.hint}>

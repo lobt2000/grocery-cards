@@ -244,8 +244,13 @@ async function ingestOrders(
 /** Reuse across syncs in this session — resolving context is several MCP round-trips. */
 let cachedOfflineContext: OfflineContext | null = null;
 
-const SILPO_OFFLINE_PAGE = 20;
-const SILPO_OFFLINE_MAX_PAGES = 3;
+/**
+ * MCP `silpo_get_my_offline_orders`: limit max = 10 (див. silpo-skills / hakaton-silpo).
+ * Раніше limit=20 + offset+=20 пропускали кожні 10 чеків — свіжі могли ніколи не дійти.
+ */
+const SILPO_OFFLINE_PAGE = 10;
+/** ~6 місяців історії; 50×10 = 500 чеків. */
+const SILPO_OFFLINE_MAX_PAGES = 50;
 
 /**
  * Offline orders need branchId + deliveryType + timeslot window.
@@ -349,19 +354,46 @@ async function resolveOfflineContext(): Promise<OfflineContext> {
   return cachedOfflineContext;
 }
 
+function newestBoughtAt(data: unknown): string | null {
+  const orders = extractOrders(data);
+  let best = '';
+  for (const order of orders) {
+    if (!order || typeof order !== 'object') continue;
+    const o = order as Record<string, unknown>;
+    const created = o.createdAt ?? o.created ?? o.boughtAt ?? o.date ?? o.orderDate;
+    if (created == null) continue;
+    const s = String(created);
+    if (!best || s > best) best = s;
+  }
+  return best || null;
+}
+
+function takeNewer(current: string | null, candidate: string | null): string | null {
+  if (candidate == null) return current;
+  if (current == null) return candidate;
+  return candidate > current ? candidate : current;
+}
+
 export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note?: string }> {
   try {
     let inserted = 0;
     let unmapped = 0;
     let dup = 0;
     const notes: string[] = [];
+    let newestSeen: string | null = null;
+    // Слот у кошику часто прострочений — завжди резолвимо свіжий контекст.
+    cachedOfflineContext = null;
 
     try {
-      const online = await mcpCall('silpo_get_my_online_orders', { limit: 20, offset: 0 });
+      const online = await mcpCall('silpo_get_my_online_orders', {
+        limit: SILPO_OFFLINE_PAGE,
+        offset: 0,
+      });
       const r = await ingestOrders(online, 'online_orders');
       inserted += r.inserted;
       unmapped += r.unmapped;
       dup += r.dup;
+      newestSeen = takeNewer(newestSeen, newestBoughtAt(online));
       notes.push(`online +${r.inserted}/${r.candidates} unmapped=${r.unmapped} dup=${r.dup}`);
     } catch (e) {
       notes.push(`online:${e instanceof Error ? e.message : String(e)}`);
@@ -378,14 +410,16 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
           limit: SILPO_OFFLINE_PAGE,
           offset,
         });
-        const r = await ingestOrders(offline, `offline_offset_${offset}`, { quiet: page > 0 });
+        const r = await ingestOrders(offline, `offline_offset_${offset}`, {
+          quiet: page > 0 && page % 5 !== 0,
+        });
         inserted += r.inserted;
         unmapped += r.unmapped;
         dup += r.dup;
-        notes.push(`off@${offset} +${r.inserted}/${r.candidates}`);
-        if (r.candidates === 0) break;
-        // Already-synced page — stop paging (incremental sync)
-        if (r.inserted === 0 && r.dup > 0 && r.unmapped === 0) break;
+        newestSeen = takeNewer(newestSeen, newestBoughtAt(offline));
+        notes.push(`off@${offset} +${r.inserted}/${r.candidates} dup=${r.dup}`);
+        // Кінець історії: порожня сторінка або менше за limit.
+        if (r.candidates === 0 || r.candidates < SILPO_OFFLINE_PAGE) break;
         const metaTotal =
           offline && typeof offline === 'object'
             ? Number((offline as { meta?: { total?: number } }).meta?.total)
@@ -397,12 +431,14 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
       notes.push(`offline:${e instanceof Error ? e.message : String(e)}`);
     }
 
+    if (newestSeen) notes.push(`newest ${newestSeen.slice(0, 10)}`);
+
     await setSyncState('silpo', {
       lastOkAt: new Date().toISOString(),
       lastError:
         inserted === 0 && unmapped > 0
           ? notes.join(' | ')
-          : `ok; inserted=${inserted} unmapped=${unmapped} dup=${dup}`,
+          : `ok; inserted=${inserted} unmapped=${unmapped} dup=${dup}${newestSeen ? `; newest=${newestSeen.slice(0, 10)}` : ''}`,
       cursor: '0',
     });
 

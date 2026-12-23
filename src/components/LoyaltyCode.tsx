@@ -1,25 +1,34 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '../i18n/uk';
 import { colors, radius, spacing } from '../theme';
+import type { TillStore } from '../util/tillSymbol';
+import { TillCode } from './TillCode';
 
 type Props = {
+  store: TillStore;
   storeLabel: string;
   accent: string;
   payload: string | null;
   emptyHint: string;
   statusLine?: string | null;
+  refreshing?: boolean;
+  canRefresh?: boolean;
+  onRefresh?: () => void;
   onPress?: () => void;
   onLongPress?: () => void;
   onSetupPress?: () => void;
 };
 
 export function LoyaltyCode({
+  store,
   storeLabel,
   accent,
   payload,
   emptyHint,
   statusLine,
+  refreshing,
+  canRefresh,
+  onRefresh,
   onPress,
   onLongPress,
   onSetupPress,
@@ -32,15 +41,34 @@ export function LoyaltyCode({
     >
       <View style={styles.header}>
         <Text style={[styles.label, { color: accent }]}>{storeLabel}</Text>
-        <Text style={[styles.badge, { backgroundColor: accent + '22', color: accent }]}>
-          {payload ? t.loyalty.qrReady : t.loyalty.setup}
-        </Text>
+        <View style={styles.headerRight}>
+          {canRefresh && onRefresh ? (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation?.();
+                onRefresh();
+              }}
+              hitSlop={10}
+              style={[styles.refreshBtn, { borderColor: accent }]}
+              accessibilityLabel={t.loyalty.refresh}
+            >
+              {refreshing ? (
+                <ActivityIndicator size="small" color={accent} />
+              ) : (
+                <Text style={[styles.refreshText, { color: accent }]}>↻</Text>
+              )}
+            </Pressable>
+          ) : null}
+          <Text style={[styles.badge, { backgroundColor: accent + '22', color: accent }]}>
+            {payload ? t.loyalty.qrReady : t.loyalty.setup}
+          </Text>
+        </View>
       </View>
 
       {payload ? (
         <View style={styles.codeWrap}>
           <View style={styles.qrPad}>
-            <QRCode value={payload} size={180} backgroundColor="#fff" color="#111" />
+            <TillCode store={store} value={payload} size={180} />
           </View>
           <Text style={styles.payload} numberOfLines={2}>
             {payload.length > 28 ? `${payload.slice(0, 14)}…${payload.slice(-10)}` : payload}
@@ -76,7 +104,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.md,
   },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   label: { fontSize: 18, fontWeight: '700' },
+  refreshBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  refreshText: { fontSize: 16, fontWeight: '700', lineHeight: 18 },
   badge: {
     fontSize: 11,
     fontWeight: '700',

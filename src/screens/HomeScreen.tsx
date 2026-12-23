@@ -12,9 +12,13 @@ export function HomeScreen({ navigation }: Props) {
   const {
     silpo,
     atb,
+    silpoLoggedIn,
+    atbLoggedIn,
     syncMsg,
     busy,
+    qrBusy,
     onRefresh,
+    refreshStoreQr,
     silpoStatus,
     atbStatus,
     atbEmpty,
@@ -31,21 +35,29 @@ export function HomeScreen({ navigation }: Props) {
       <Text style={styles.sub}>{t.home.subtitle}</Text>
 
       <LoyaltyCode
+        store="silpo"
         storeLabel={t.stores.silpo}
         accent={colors.silpo}
         payload={silpo}
         statusLine={silpoStatus}
         emptyHint={silpoEmpty}
+        canRefresh={silpoLoggedIn}
+        refreshing={qrBusy.silpo}
+        onRefresh={() => void refreshStoreQr('silpo')}
         onPress={() => silpo && navigation.navigate('Fullscreen', { store: 'silpo', payload: silpo })}
         onSetupPress={() => navigation.navigate('SilpoSetup')}
       />
 
       <LoyaltyCode
+        store="atb"
         storeLabel={t.stores.atb}
         accent={colors.atb}
         payload={atb}
         statusLine={atbStatus}
         emptyHint={atbEmpty}
+        canRefresh={atbLoggedIn}
+        refreshing={qrBusy.atb}
+        onRefresh={() => void refreshStoreQr('atb')}
         onPress={() => atb && navigation.navigate('Fullscreen', { store: 'atb', payload: atb })}
         onSetupPress={() => navigation.navigate('AtbSetup')}
       />

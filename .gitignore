@@ -18,3 +18,10 @@ npm-debug.*
 *.db
 *.db-wal
 *.db-shm
+
+# Local Android/Gradle build caches and APKs
+.gradle-home/
+.native/
+.tmp/
+*.apk
+grocery-cards-release.apk

@@ -1,0 +1,30 @@
+# Same as .gitignore
+node_modules/
+.superpowers/
+.expo/
+dist/
+web-build/
+android/
+ios/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+.env
+.env.*
+npm-debug.*
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+
+# Local build caches / artifacts (were bloating EAS upload to 1.7GB+)
+.gradle-home/
+.native/
+.tmp/
+*.apk
+grocery-cards-release.apk
+docs/superpowers/
+scripts/*.test.mjs

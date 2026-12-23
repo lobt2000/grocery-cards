@@ -38,8 +38,8 @@ export function collectProductKeys(raw: unknown): string[] {
 export function extractPriceCents(raw: unknown): number | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
+  // displayPrice last: Silpo often puts ₴/100г there (e.g. 0.19), not shelf price.
   const candidates = [
-    o.displayPrice,
     o.price,
     o.newPrice,
     o.cardPrice,
@@ -47,6 +47,7 @@ export function extractPriceCents(raw: unknown): number | null {
     o.specialPrice,
     o.salePrice,
     o.oldPrice,
+    o.displayPrice,
   ];
   for (const c of candidates) {
     if (typeof c === 'number' && Number.isFinite(c)) {
@@ -59,6 +60,23 @@ export function extractPriceCents(raw: unknown): number | null {
     }
   }
   return null;
+}
+
+/**
+ * Reject nonsense shelf prices (e.g. 0.19 ₴ water from ₴/100г misread as bottle price).
+ * By-weight ₴/кг can be low; only apply the absolute floor to piece goods.
+ */
+export function isPlausibleShelfPriceCents(
+  priceCents: number | null | undefined,
+  opts?: { lastPriceCents?: number | null; byWeight?: boolean },
+): boolean {
+  if (priceCents == null || !Number.isFinite(priceCents) || priceCents <= 0) return false;
+  if (!opts?.byWeight && priceCents < 100) return false; // < 1 ₴
+  const last = opts?.lastPriceCents;
+  if (last != null && last > 0 && !opts?.byWeight && priceCents < last * 0.15) {
+    return false;
+  }
+  return true;
 }
 
 function tokens(s: string): string[] {

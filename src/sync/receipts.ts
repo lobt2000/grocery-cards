@@ -37,6 +37,7 @@ export async function syncAllReceipts(opts?: {
           const r = await syncSilpoOfflineOrders();
           silpoInserted = r.inserted;
           notes.push(t.sync.silpoInserted(r.inserted));
+          if (r.note) notes.push(`Сільпо: ${r.note}`);
         } catch (e) {
           notes.push(t.sync.silpoErr(e instanceof Error ? e.message : String(e)));
         }
