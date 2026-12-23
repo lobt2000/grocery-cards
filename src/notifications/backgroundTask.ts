@@ -13,15 +13,21 @@ const MINIMUM_INTERVAL_MINUTES = 60;
 
 // Must stay in module scope (imported by index.ts) so it exists on headless launches.
 TaskManager.defineTask(SALE_NOTIFY_TASK, async () => {
-  try {
-    await runSaleNotifyCycle();
-    await runMonthlySummary();
-    await refreshCardsWidget();
-    return BackgroundTask.BackgroundTaskResult.Success;
-  } catch (e) {
-    console.warn('[sale-notify] background run failed', e);
-    return BackgroundTask.BackgroundTaskResult.Failed;
+  // Independent steps: a failed sale check must not skip the monthly summary or the widget.
+  let ok = true;
+  for (const [name, step] of [
+    ['sale cycle', () => runSaleNotifyCycle()],
+    ['monthly summary', () => runMonthlySummary()],
+    ['widget', () => refreshCardsWidget()],
+  ] as const) {
+    try {
+      await step();
+    } catch (e) {
+      ok = false;
+      console.warn(`[sale-notify] background ${name} failed`, e);
+    }
   }
+  return ok ? BackgroundTask.BackgroundTaskResult.Success : BackgroundTask.BackgroundTaskResult.Failed;
 });
 
 export async function registerSaleNotifyTask(): Promise<void> {

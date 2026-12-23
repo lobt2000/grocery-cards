@@ -1,5 +1,6 @@
 import { Linking, Pressable, Switch, Text, View } from 'react-native';
 import { tn } from '../../i18n/notify';
+import type { PriceAlert } from '../../notifications/priceAlerts';
 import { colors } from '../../theme';
 import { styles } from './styles';
 import { useNotifySettings } from './useNotifySettings';
@@ -10,7 +11,13 @@ const ROWS = [
   { key: 'monthly', label: tn.notify.monthly },
 ] as const;
 
-export function NotifySettingsBox() {
+type Props = {
+  /** Saved «ціна ≤ X» alerts, shown so they can be changed even when the item isn't on sale. */
+  priceAlerts?: PriceAlert[];
+  onEditAlert?: (alert: PriceAlert) => void;
+};
+
+export function NotifySettingsBox({ priceAlerts = [], onEditAlert }: Props) {
   const { settings, granted, unavailable, saving, error, toggle } = useNotifySettings();
   const denied = !unavailable && settings?.prompted === true && !granted;
 
@@ -29,6 +36,23 @@ export function NotifySettingsBox() {
           />
         </View>
       ))}
+      {priceAlerts.length > 0 ? (
+        <>
+          <Text style={styles.notifyTitle}>{tn.alert.listTitle}</Text>
+          {priceAlerts.map((a) => (
+            <Pressable
+              key={a.key}
+              onPress={() => onEditAlert?.(a)}
+              accessibilityRole="button"
+              accessibilityHint={tn.alert.listHint}
+              style={styles.notifyRow}
+            >
+              <Text style={styles.notifyLabel}>{tn.alert.listRow(a.name, a.thresholdCents)}</Text>
+            </Pressable>
+          ))}
+          <Text style={styles.notifyHint}>{tn.alert.listHint}</Text>
+        </>
+      ) : null}
       {unavailable ? <Text style={styles.notifyHint}>{tn.notify.unavailable}</Text> : null}
       {error ? <Text style={styles.notifyHint}>{error}</Text> : null}
       {denied ? (

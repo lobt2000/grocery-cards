@@ -76,3 +76,41 @@ export function buildMonthlySummary(input: {
   if (input.topItems.length) parts.push(`найбільше: ${input.topItems.join(', ')}`);
   return { month, title: MONTHLY_TITLE, body: parts.join(' · ') };
 }
+
+export type MonthlyDeps = {
+  /** Toggle on and notification permission granted. */
+  enabled: () => Promise<boolean>;
+  getLastSent: () => Promise<string | null>;
+  setLastSent: (month: string) => Promise<void>;
+  /** Best effort: last month's late receipts. A failure falls back to what is stored. */
+  syncReceipts: () => Promise<void>;
+  getSpend: () => Promise<MonthlySpend[]>;
+  getRows: () => Promise<PurchaseRow[]>;
+  present: (title: string, body: string) => Promise<boolean>;
+};
+
+/** Sends last month's summary once. Returns whether it was shown. */
+export async function runMonthlySummaryWith(d: MonthlyDeps, now: Date): Promise<boolean> {
+  if (!(await d.enabled())) return false;
+  const month = previousMonthKey(now);
+  const lastSentMonth = await d.getLastSent();
+  if (lastSentMonth == null) {
+    // First run after install/update: start with the next month instead of reporting an old one.
+    await d.setLastSent(month);
+    return false;
+  }
+  if (lastSentMonth === month) return false;
+  try {
+    await d.syncReceipts();
+  } catch (e) {
+    console.warn('[monthly] receipt sync failed, using stored receipts', e);
+  }
+  const spend = await d.getSpend();
+  const probe = buildMonthlySummary({ spend, topItems: [], now, lastSentMonth });
+  if (!probe) return false;
+  const topItems = topItemsForMonth(await d.getRows(), probe.month, 3);
+  const summary = buildMonthlySummary({ spend, topItems, now, lastSentMonth })!;
+  if (!(await d.present(summary.title, summary.body))) return false;
+  await d.setLastSent(summary.month);
+  return true;
+}

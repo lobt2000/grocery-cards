@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { getMonthlySpend, getPurchaseRows } from '../db/insights';
+import { syncAllReceipts } from '../sync/receipts';
 import { singleFlight } from '../util/singleFlight';
-import { buildMonthlySummary, previousMonthKey, topItemsForMonth } from './monthly';
+import { runMonthlySummaryWith } from './monthly';
 import { getNotifyPermissionGranted } from './permissions';
 import { presentText } from './presenter';
 import { getNotifySettings } from './settings';
@@ -11,28 +12,26 @@ const LAST_SENT_KEY = 'monthlySummary.lastMonth.v1';
 
 /**
  * Sends «Підсумок місяця» for last month once (first run on/after the 1st: background task or
- * opening the app). Never throws.
+ * opening the app). Syncs receipts first so late ones count. Never throws.
  */
 export function runMonthlySummary(now: Date = new Date()): Promise<boolean> {
   return singleFlight('monthly-summary', async () => {
     if (Platform.OS === 'web') return false;
     try {
-      const settings = await getNotifySettings();
-      if (!settings.monthly || !(await getNotifyPermissionGranted())) return false;
-      const lastSentMonth = await AsyncStorage.getItem(LAST_SENT_KEY);
-      if (lastSentMonth == null) {
-        // First run after install/update: start with the next month instead of reporting an old one.
-        await AsyncStorage.setItem(LAST_SENT_KEY, previousMonthKey(now));
-        return false;
-      }
-      const spend = await getMonthlySpend(3);
-      const probe = buildMonthlySummary({ spend, topItems: [], now, lastSentMonth });
-      if (!probe) return false;
-      const topItems = topItemsForMonth(await getPurchaseRows(), probe.month, 3);
-      const summary = buildMonthlySummary({ spend, topItems, now, lastSentMonth })!;
-      if (!(await presentText(summary.title, summary.body))) return false;
-      await AsyncStorage.setItem(LAST_SENT_KEY, summary.month);
-      return true;
+      return await runMonthlySummaryWith(
+        {
+          enabled: async () => (await getNotifySettings()).monthly && (await getNotifyPermissionGranted()),
+          getLastSent: () => AsyncStorage.getItem(LAST_SENT_KEY),
+          setLastSent: (m) => AsyncStorage.setItem(LAST_SENT_KEY, m),
+          syncReceipts: async () => {
+            await syncAllReceipts({ rebuildStats: false });
+          },
+          getSpend: () => getMonthlySpend(3),
+          getRows: getPurchaseRows,
+          present: presentText,
+        },
+        now,
+      );
     } catch (e) {
       console.warn('[monthly] summary failed', e);
       return false;

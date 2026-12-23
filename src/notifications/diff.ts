@@ -7,6 +7,8 @@ export type MatchLike = {
   atbPriceCents: number | null;
   silpoOnSale: boolean;
   atbOnSale: boolean;
+  /** Normalised receipt item name (stable when the matched product changes). */
+  itemNorm?: string;
 };
 
 export function itemKeyForMatch(m: MatchLike): string {

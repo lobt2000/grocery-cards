@@ -6,7 +6,14 @@ import { rebuildItemStats } from '../db/frequency';
 import { syncBackgroundRegistration } from '../notifications/backgroundTask';
 import { loadPriceAlerts, replacePriceAlerts } from '../notifications/priceAlertStore';
 import { getNotifySettings, setNotifySettings } from '../notifications/settings';
-import { exportBackup, importBackup, parseBackup, type ImportCounts } from './data';
+import {
+  exportBackup,
+  importBackup,
+  mergeRestoredAlerts,
+  parseBackup,
+  restoredNotifySettings,
+  type ImportCounts,
+} from './data';
 
 /** Writes the backup JSON to the cache and opens the share sheet. */
 export async function exportAndShare(now: Date = new Date()): Promise<void> {
@@ -34,12 +41,11 @@ export async function pickAndRestore(): Promise<ImportCounts | null> {
 
   // Price alerts: add the ones this phone doesn't have.
   const alerts = await loadPriceAlerts();
-  const have = new Set(alerts.map((a) => a.key));
-  const added = backup.priceAlerts.filter((a) => !have.has(a.key));
-  if (added.length) await replacePriceAlerts([...alerts, ...added]);
+  const merged = mergeRestoredAlerts(alerts, backup.priceAlerts);
+  if (merged.length > alerts.length) await replacePriceAlerts(merged);
   // Notification choices: only on a phone where they were never set.
-  const local = await getNotifySettings();
-  if (!local.prompted && backup.notifySettings) await setNotifySettings(backup.notifySettings);
+  const settings = restoredNotifySettings(await getNotifySettings(), backup.notifySettings);
+  if (settings) await setNotifySettings(settings);
   await syncBackgroundRegistration();
 
   if (counts.receipts) await rebuildItemStats();

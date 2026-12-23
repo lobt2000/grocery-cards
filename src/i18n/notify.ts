@@ -11,6 +11,9 @@ export const tn = {
     saved: (cents: number) => `Сповіщу, коли ціна ≤ ${(cents / 100).toFixed(2)} ₴`,
     removed: 'Сповіщення про ціну вимкнено',
     needPermission: 'Без дозволу на сповіщення нагадати не вийде',
+    listTitle: 'Мої сповіщення про ціну',
+    listRow: (name: string, cents: number) => `${name} — ≤ ${(cents / 100).toFixed(2)} ₴`,
+    listHint: 'Торкніться, щоб змінити або вимкнути',
   },
   notify: {
     sectionTitle: 'Сповіщення про акції',

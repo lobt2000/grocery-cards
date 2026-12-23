@@ -4,7 +4,7 @@ import { formatMoneyUah } from '../util/units';
 import { itemKeyForMatch, type MatchLike } from './diff';
 
 export type PriceAlert = {
-  /** itemKeyForMatch of the item. */
+  /** alertKeyForMatch of the item (older alerts: itemKeyForMatch). */
   key: string;
   name: string;
   thresholdCents: number;
@@ -28,15 +28,37 @@ function bestPrice(m: MatchLike): { store: 'silpo' | 'atb'; cents: number } | nu
   return { store, cents };
 }
 
+/** Key for a new alert: the receipt item, so it survives the matched product changing. */
+export function alertKeyForMatch(m: MatchLike): string {
+  return m.itemNorm ? `norm:${m.itemNorm}` : itemKeyForMatch(m);
+}
+
+/** The key of this item's saved alert (new or older key), or the key a new alert gets. */
+export function alertKeyIn(m: MatchLike, keys: ReadonlySet<string>): string {
+  const key = alertKeyForMatch(m);
+  if (keys.has(key)) return key;
+  return keys.has(itemKeyForMatch(m)) ? itemKeyForMatch(m) : key;
+}
+
+/**
+ * `complete`: the matches come from a build where no store failed, so an item missing from them
+ * is not on sale anywhere — its alert re-arms for the next drop.
+ */
 export function evaluatePriceAlerts(
   alerts: PriceAlert[],
   matches: MatchLike[],
+  opts: { complete?: boolean } = {},
 ): { fired: FiredAlert[]; next: PriceAlert[] } {
-  const byKey = new Map(matches.map((m) => [itemKeyForMatch(m), m] as const));
+  const byKey = new Map<string, MatchLike>();
+  for (const m of matches) {
+    byKey.set(alertKeyForMatch(m), m);
+    if (!byKey.has(itemKeyForMatch(m))) byKey.set(itemKeyForMatch(m), m);
+  }
   const fired: FiredAlert[] = [];
   const next = alerts.map((a) => {
     const m = byKey.get(a.key);
-    const best = m ? bestPrice(m) : null;
+    if (!m) return opts.complete && !a.armed ? { ...a, armed: true } : a;
+    const best = bestPrice(m);
     if (!best) return a;
     if (best.cents > a.thresholdCents) return a.armed ? a : { ...a, armed: true };
     if (!a.armed) return a;
@@ -44,6 +66,21 @@ export function evaluatePriceAlerts(
     return { ...a, armed: false };
   });
   return { fired, next };
+}
+
+/** Evaluates, notifies, and returns the states to save; an alert whose notification failed stays armed. */
+export async function applyPriceAlerts(
+  alerts: PriceAlert[],
+  matches: MatchLike[],
+  complete: boolean,
+  present: (title: string, body: string) => Promise<boolean>,
+): Promise<PriceAlert[]> {
+  const { fired, next } = evaluatePriceAlerts(alerts, matches, { complete });
+  const unsent = new Set<string>();
+  for (const f of fired) {
+    if (!(await present(PRICE_ALERT_TITLE, alertBody(f)))) unsent.add(f.alert.key);
+  }
+  return next.map((a) => (unsent.has(a.key) ? { ...a, armed: true } : a));
 }
 
 export function alertBody(f: FiredAlert): string {

@@ -97,6 +97,9 @@ export function parseBackup(text: string): BackupFile {
     throw new Error('Копію зроблено новішою версією застосунку — спершу оновіть його');
   }
   if (!Array.isArray(f.receipts)) throw new Error(NOT_OURS);
+  for (const list of [f.itemFlags, f.productLinks, f.shopping, f.priceAlerts]) {
+    if (list != null && !Array.isArray(list)) throw new Error(NOT_OURS);
+  }
   return {
     ...f,
     itemFlags: f.itemFlags ?? [],
@@ -105,6 +108,25 @@ export function parseBackup(text: string): BackupFile {
     priceAlerts: f.priceAlerts ?? [],
     notifySettings: f.notifySettings ?? null,
   } as BackupFile;
+}
+
+/** Alerts from the file this phone lacks, re-armed (their old «already sent» state means nothing here). */
+export function mergeRestoredAlerts(local: PriceAlert[], fromFile: PriceAlert[]): PriceAlert[] {
+  const have = new Set(local.map((a) => a.key));
+  const added = fromFile.filter((a) => !have.has(a.key)).map((a) => ({ ...a, armed: true }));
+  return [...local, ...added];
+}
+
+/**
+ * The file's notification choices, for a phone where they were never set; null to keep local ones.
+ * `prompted` stays false so the app still asks for notification permission on this phone.
+ */
+export function restoredNotifySettings(
+  local: NotifySettings,
+  fromFile: NotifySettings | null,
+): NotifySettings | null {
+  if (local.prompted || !fromFile) return null;
+  return { ...fromFile, prompted: false };
 }
 
 const changed = (r: unknown) => {

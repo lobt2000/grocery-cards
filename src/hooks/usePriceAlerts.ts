@@ -1,11 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import type { PriceAlertTarget } from '../components/proposals/PriceAlertSheet';
 import { tn } from '../i18n/notify';
 import { syncBackgroundRegistration } from '../notifications/backgroundTask';
-import { itemKeyForMatch } from '../notifications/diff';
 import { ensureNotifyPermissions } from '../notifications/permissions';
 import { loadPriceAlerts, removePriceAlert, upsertPriceAlert } from '../notifications/priceAlertStore';
+import { alertKeyIn, type PriceAlert } from '../notifications/priceAlerts';
 import type { SaleMatch } from '../sync/saleMatches';
 
 const cheapest = (m: SaleMatch) => {
@@ -15,12 +15,15 @@ const cheapest = (m: SaleMatch) => {
 
 /** Price alerts for the Offers tab: thresholds by item key + the open sheet. */
 export function usePriceAlerts(showToast: (text: string) => void) {
-  const [alerts, setAlerts] = useState<ReadonlyMap<string, number>>(new Map());
+  const [list, setList] = useState<PriceAlert[]>([]);
+  const alerts: ReadonlyMap<string, number> = useMemo(
+    () => new Map(list.map((a) => [a.key, a.thresholdCents])),
+    [list],
+  );
   const [target, setTarget] = useState<PriceAlertTarget | null>(null);
 
   const reload = useCallback(async () => {
-    const list = await loadPriceAlerts();
-    setAlerts(new Map(list.map((a) => [a.key, a.thresholdCents])));
+    setList(await loadPriceAlerts());
   }, []);
 
   useFocusEffect(
@@ -29,15 +32,21 @@ export function usePriceAlerts(showToast: (text: string) => void) {
     }, [reload]),
   );
 
-  const alertFor = useCallback((m: SaleMatch) => alerts.get(itemKeyForMatch(m)) ?? null, [alerts]);
+  const keys = useMemo(() => new Set(alerts.keys()), [alerts]);
+  const alertFor = useCallback((m: SaleMatch) => alerts.get(alertKeyIn(m, keys)) ?? null, [alerts, keys]);
 
   const open = useCallback(
     (m: SaleMatch) => {
-      const key = itemKeyForMatch(m);
+      const key = alertKeyIn(m, keys);
       setTarget({ key, name: m.itemName, currentCents: cheapest(m), thresholdCents: alerts.get(key) ?? null });
     },
-    [alerts],
+    [alerts, keys],
   );
+
+  /** From the «Мої сповіщення» list: the item may not be on sale (no current price). */
+  const openSaved = useCallback((a: PriceAlert) => {
+    setTarget({ key: a.key, name: a.name, currentCents: null, thresholdCents: a.thresholdCents });
+  }, []);
 
   const close = useCallback(() => setTarget(null), []);
 
@@ -67,5 +76,5 @@ export function usePriceAlerts(showToast: (text: string) => void) {
     [reload, showToast],
   );
 
-  return { alertFor, target, open, close, save, remove };
+  return { list, alertFor, target, open, openSaved, close, save, remove };
 }

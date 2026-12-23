@@ -1,7 +1,13 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exportBackup, importBackup, parseBackup } from '../../src/backup/data';
+import {
+  exportBackup,
+  importBackup,
+  mergeRestoredAlerts,
+  parseBackup,
+  restoredNotifySettings,
+} from '../../src/backup/data';
 import { migrate } from '../../src/db/migrations';
 import { openDb } from '../data/sqliteAdapter';
 
@@ -76,4 +82,31 @@ test('parseBackup rejects files that are not our backups', () => {
   assert.throws(() => parseBackup('not json'), /не схожий на резервну копію/);
   assert.throws(() => parseBackup('{"app":"other"}'), /не схожий на резервну копію/);
   assert.throws(() => parseBackup('{"app":"grocery-cards","version":99}'), /новішою версією/);
+});
+
+test('parseBackup rejects a file whose lists are not lists, before anything is written', () => {
+  const base = { app: 'grocery-cards', version: 1, exportedAt: 'x', receipts: [] };
+  assert.throws(() => parseBackup(JSON.stringify({ ...base, priceAlerts: {} })), /не схожий на резервну копію/);
+  assert.throws(() => parseBackup(JSON.stringify({ ...base, shopping: 'x' })), /не схожий на резервну копію/);
+  assert.throws(() => parseBackup(JSON.stringify({ ...base, itemFlags: 1 })), /не схожий на резервну копію/);
+});
+
+test('restored price alerts are added re-armed, and never replace this phone’s alerts', () => {
+  const local = [{ key: 'a', name: 'A', thresholdCents: 100, armed: false }];
+  const fromFile = [
+    { key: 'a', name: 'A', thresholdCents: 999, armed: true },
+    { key: 'b', name: 'B', thresholdCents: 200, armed: false },
+  ];
+  assert.deepEqual(mergeRestoredAlerts(local, fromFile), [
+    { key: 'a', name: 'A', thresholdCents: 100, armed: false },
+    { key: 'b', name: 'B', thresholdCents: 200, armed: true },
+  ]);
+});
+
+test('restored notification choices apply only on a phone never asked, and keep it un-asked', () => {
+  const backup = { immediate: true, digest: false, monthly: false, prompted: true };
+  const fresh = { immediate: false, digest: true, monthly: true, prompted: false };
+  assert.deepEqual(restoredNotifySettings(fresh, backup), { ...backup, prompted: false });
+  assert.equal(restoredNotifySettings({ ...fresh, prompted: true }, backup), null);
+  assert.equal(restoredNotifySettings(fresh, null), null);
 });

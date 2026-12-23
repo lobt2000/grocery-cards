@@ -245,7 +245,7 @@ export function ProposalsScreen() {
   const header = (
     <>
       <Text style={styles.sub}>{t.proposals.subtitle}</Text>
-      <NotifySettingsBox />
+      <NotifySettingsBox priceAlerts={priceAlerts.list} onEditAlert={priceAlerts.openSaved} />
 
       <View style={styles.tabs}>
         {TABS.map((key) => (
