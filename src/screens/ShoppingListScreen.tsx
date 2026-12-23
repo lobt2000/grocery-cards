@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Toast } from '../components/proposals/Toast';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
 import { useShoppingList } from '../hooks/useShoppingList';
@@ -48,39 +49,48 @@ export function ShoppingListScreen() {
       ? ts.emptyNothing
       : ts.emptyFilter;
 
-  const renderRow = ({ item }: { item: ShoppingRow }) => (
-    <Pressable
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: item.checked }}
-      onPress={() => void list.toggle(item)}
-      onLongPress={item.source === 'auto' && !item.checked ? () => void list.snooze(item) : undefined}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-    >
-      <Ionicons
-        name={item.checked ? 'checkmark-circle' : 'ellipse-outline'}
-        size={26}
-        color={item.checked ? colors.primary : colors.muted}
-      />
-      <View style={styles.rowBody}>
-        <Text style={[styles.name, item.checked && styles.done]} numberOfLines={2}>
-          {item.title}
-        </Text>
-        {item.subtitle ? <Text style={styles.meta}>{item.subtitle}</Text> : null}
-        {item.sales.length ? (
-          <View style={styles.badges}>
-            {item.sales.map((b) => (
-              <Text
-                key={b.store}
-                style={[styles.badge, { color: STORE[b.store].color, backgroundColor: tint(STORE[b.store].color) }]}
-              >
-                {badgeText(b)}
-              </Text>
-            ))}
-          </View>
-        ) : null}
-      </View>
-    </Pressable>
-  );
+  const renderRow = ({ item }: { item: ShoppingRow }) => {
+    const canSnooze = item.source === 'auto' && !item.checked;
+    return (
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: item.checked }}
+        accessibilityHint={canSnooze ? ts.snoozeA11yHint : undefined}
+        accessibilityActions={canSnooze ? [{ name: 'activate' }, { name: 'longpress', label: ts.snoozeA11y }] : undefined}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === 'longpress' && canSnooze) void list.snooze(item);
+          else if (e.nativeEvent.actionName === 'activate') void list.toggle(item);
+        }}
+        onPress={() => void list.toggle(item)}
+        onLongPress={canSnooze ? () => void list.snooze(item) : undefined}
+        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      >
+        <Ionicons
+          name={item.checked ? 'checkmark-circle' : 'ellipse-outline'}
+          size={26}
+          color={item.checked ? colors.primary : colors.muted}
+        />
+        <View style={styles.rowBody}>
+          <Text style={[styles.name, item.checked && styles.done]} numberOfLines={2}>
+            {item.title}
+          </Text>
+          {item.subtitle ? <Text style={styles.meta}>{item.subtitle}</Text> : null}
+          {item.sales.length ? (
+            <View style={styles.badges}>
+              {item.sales.map((b) => (
+                <Text
+                  key={b.store}
+                  style={[styles.badge, { color: STORE[b.store].color, backgroundColor: tint(STORE[b.store].color) }]}
+                >
+                  {badgeText(b)}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+    );
+  };
 
   const header = (
     <View>
@@ -129,20 +139,23 @@ export function ShoppingListScreen() {
   }
 
   return (
-    <SectionList
-      style={styles.root}
-      contentContainerStyle={styles.content}
-      sections={sections}
-      keyExtractor={(r) => r.key}
-      renderItem={renderRow}
-      ListHeaderComponent={header}
-      keyboardShouldPersistTaps="handled"
-      stickySectionHeadersEnabled={false}
-      renderSectionHeader={({ section }) => <Text style={styles.section}>{section.title}</Text>}
-      renderSectionFooter={({ section }) =>
-        section.key === 'toBuy' && section.data.length === 0 ? <Text style={styles.empty}>{emptyText}</Text> : null
-      }
-    />
+    <View style={styles.root}>
+      <SectionList
+        style={styles.root}
+        contentContainerStyle={styles.content}
+        sections={sections}
+        keyExtractor={(r) => r.key}
+        renderItem={renderRow}
+        ListHeaderComponent={header}
+        keyboardShouldPersistTaps="handled"
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => <Text style={styles.section}>{section.title}</Text>}
+        renderSectionFooter={({ section }) =>
+          section.key === 'toBuy' && section.data.length === 0 ? <Text style={styles.empty}>{emptyText}</Text> : null
+        }
+      />
+      <Toast toast={list.toast} onHide={list.hideToast} />
+    </View>
   );
 }
 

@@ -91,6 +91,24 @@ export async function snoozeAuto(
   );
 }
 
+/** Undo for «не потрібно»: put an auto item's previous state back (null = it had none). */
+export async function restoreAutoState(
+  db: SQLiteDatabase,
+  normName: string,
+  previous: ShoppingState | null,
+): Promise<void> {
+  if (!previous) {
+    await db.runAsync(`DELETE FROM shopping_items WHERE source = 'auto' AND norm_name = ?`, normName);
+    return;
+  }
+  await db.runAsync(
+    `UPDATE shopping_items SET checked_at = ?, snoozed_until = ? WHERE source = 'auto' AND norm_name = ?`,
+    previous.checkedAt,
+    previous.snoozedUntil,
+    normName,
+  );
+}
+
 /** Drops manual items ticked before today (local midnight) and long-stale auto state. */
 export async function purgeShopping(db: SQLiteDatabase, now: Date): Promise<void> {
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();

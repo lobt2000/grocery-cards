@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import type { ToastState } from '../components/proposals/Toast';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { countReceipts, getDb, withWriteLock } from '../db/database';
 import { getPurchasePredictions } from '../db/insights';
@@ -9,11 +10,13 @@ import {
   addManualItem,
   loadShoppingState,
   purgeShopping,
+  restoreAutoState,
   setChecked,
   snoozeAuto,
 } from '../db/shoppingList';
 import { loadSnapshot } from '../notifications/snapshotStore';
 import type { SaleSnapshotRow } from '../notifications/types';
+import { ts } from '../i18n/shopping';
 import {
   buildShoppingList,
   type ShoppingFilter,
@@ -51,6 +54,9 @@ export function useShoppingList() {
   const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastId = useRef(0);
+  const hideToast = useCallback(() => setToast(null), []);
 
   const load = useCallback(async () => {
     const id = ++request.current;
@@ -118,13 +124,24 @@ export function useShoppingList() {
     [run],
   );
   const snooze = useCallback(
-    (row: ShoppingRow) => {
-      if (row.source !== 'auto') return Promise.resolve();
+    async (row: ShoppingRow) => {
+      if (row.source !== 'auto') return;
       const at = new Date();
       const until = addDays(dayKey(at), Math.max(1, Math.round(row.gapDays ?? DEFAULT_SNOOZE_DAYS)));
-      return run((db) => snoozeAuto(db, { normName: row.normName, displayName: row.title }, until, at));
+      // Remember the exact previous state so «Скасувати» can put it back (a long-press is easy to hit).
+      const previous =
+        src?.state.find((s) => s.source === 'auto' && s.normName === row.normName) ?? null;
+      await run((db) => snoozeAuto(db, { normName: row.normName, displayName: row.title }, until, at));
+      setToast({
+        id: ++toastId.current,
+        text: ts.hiddenUntil(until),
+        onUndo: () => {
+          setToast(null);
+          void run((db) => restoreAutoState(db, row.normName, previous));
+        },
+      });
     },
-    [run],
+    [run, src],
   );
 
   return {
@@ -134,6 +151,8 @@ export function useShoppingList() {
     add,
     toggle,
     snooze,
+    toast,
+    hideToast,
     loading: src == null,
     hasHistory: src?.hasHistory ?? false,
     error,

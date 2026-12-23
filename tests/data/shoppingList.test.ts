@@ -6,6 +6,7 @@ import {
   addManualItem,
   loadShoppingState,
   purgeShopping,
+  restoreAutoState,
   setChecked,
   snoozeAuto,
 } from '../../src/db/shoppingList';
@@ -100,4 +101,22 @@ test('ticking an auto item also ticks its manual twin (so midnight purge clears 
       ['auto', DAY1.toISOString()],
     ],
   );
+});
+
+test('restoreAutoState undoes a snooze of an item that had no state', async () => {
+  const { db } = await fresh();
+  const item = { normName: 'хліб', displayName: 'ХЛІБ' };
+  await snoozeAuto(db, item, '2026-12-30', DAY1);
+  await restoreAutoState(db, item.normName, null);
+  assert.deepEqual(await loadShoppingState(db), []);
+});
+
+test('restoreAutoState puts back an earlier tick and snooze exactly', async () => {
+  const { db } = await fresh();
+  const item = { source: 'auto' as const, normName: 'хліб', displayName: 'ХЛІБ' };
+  await setChecked(db, item, true, DAY1);
+  const [before] = await loadShoppingState(db);
+  await snoozeAuto(db, item, '2026-12-30', DAY2);
+  await restoreAutoState(db, item.normName, before);
+  assert.deepEqual(await loadShoppingState(db), [before]);
 });

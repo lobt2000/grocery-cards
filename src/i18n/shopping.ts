@@ -13,6 +13,13 @@ export const ts = {
   emptyNoHistory: 'Ще немає чеків. Синхронізуйте Сільпо чи АТБ — і тут зʼявиться те, що закінчується.',
   emptyNothing: 'Нічого не закінчується. Додайте товар вручну, якщо треба.',
   emptyFilter: 'У цьому магазині зараз немає акцій на ваш список.',
+  snoozeA11y: 'Не потрібно',
+  snoozeA11yHint: 'Подвійний дотик — у кошик. Дія «Не потрібно» сховає до наступної покупки',
+  /** Undo toast after «не потрібно». */
+  hiddenUntil: (day: string) => {
+    const [, m, d] = day.split('-');
+    return `Сховано до ${d}.${m}`;
+  },
   /** «зазвичай раз на 7 дн · востаннє 12.12» */
   usual: (gapDays: number, lastBoughtDay: string) => {
     const [, m, d] = lastBoughtDay.split('-');

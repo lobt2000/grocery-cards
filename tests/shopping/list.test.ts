@@ -138,3 +138,7 @@ test('a manual twin stays hidden while its auto row is snoozed or hidden after a
     assert.deepEqual([r.toBuy, r.inBasket], [[], []]);
   }
 });
+
+test('hiddenUntil formats the undo toast', () => {
+  assert.equal(ts.hiddenUntil('2027-01-05'), 'Сховано до 05.01');
+});
