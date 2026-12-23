@@ -10,6 +10,8 @@ const KEYS = {
   silpoClientId: 'silpo_mcp_client_id',
   silpoClientSecret: 'silpo_mcp_client_secret',
   atbCardPayload: 'atb_card_payload',
+  /** ms epoch of the last ATB code write (shown on the home-screen widget). */
+  atbCardUpdatedAt: 'atb_card_updated_at',
   atbPhone: 'atb_phone',
   atbSmsToken: 'atb_sms_token',
   atbAccessToken: 'atb_access_token',
@@ -63,9 +65,46 @@ export async function migrateKeychainAccessibility(extraKeys: string[] = []): Pr
   await set(ACCESSIBILITY_MIGRATED, '1');
 }
 
+const cardListeners = new Set<() => void>();
+
+/** Called after every Silpo/ATB card-code write (incl. clearing). Returns unsubscribe. */
+export function onCardPayloadChange(cb: () => void): () => void {
+  cardListeners.add(cb);
+  return () => {
+    cardListeners.delete(cb);
+  };
+}
+
+function notifyCardChange(): void {
+  for (const cb of cardListeners) {
+    try {
+      cb();
+    } catch {
+      // a listener must never break a code write
+    }
+  }
+}
+
+async function setSilpoCardPayload(v: string | null): Promise<void> {
+  await set(KEYS.silpoCardPayload, v);
+  notifyCardChange();
+}
+
+async function setAtbCardPayload(v: string | null): Promise<void> {
+  await set(KEYS.atbCardPayload, v);
+  await set(KEYS.atbCardUpdatedAt, v == null || v === '' ? null : String(Date.now()));
+  notifyCardChange();
+}
+
+async function getAtbCardUpdatedAt(): Promise<number | null> {
+  const raw = await get(KEYS.atbCardUpdatedAt);
+  const n = raw == null ? NaN : Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 export const secrets = {
   getSilpoCardPayload: () => get(KEYS.silpoCardPayload),
-  setSilpoCardPayload: (v: string | null) => set(KEYS.silpoCardPayload, v),
+  setSilpoCardPayload,
   getSilpoCardSource: () => get(KEYS.silpoCardSource),
   setSilpoCardSource: (v: string | null) => set(KEYS.silpoCardSource, v),
   getSilpoAccessToken: () => get(KEYS.silpoAccessToken),
@@ -77,7 +116,8 @@ export const secrets = {
   getSilpoClientSecret: () => get(KEYS.silpoClientSecret),
   setSilpoClientSecret: (v: string | null) => set(KEYS.silpoClientSecret, v),
   getAtbCardPayload: () => get(KEYS.atbCardPayload),
-  setAtbCardPayload: (v: string | null) => set(KEYS.atbCardPayload, v),
+  setAtbCardPayload,
+  getAtbCardUpdatedAt,
   getAtbPhone: () => get(KEYS.atbPhone),
   setAtbPhone: (v: string | null) => set(KEYS.atbPhone, v),
   getAtbSmsToken: () => get(KEYS.atbSmsToken),
