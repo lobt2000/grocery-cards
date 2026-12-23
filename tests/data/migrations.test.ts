@@ -1,31 +1,12 @@
 /// <reference types="node" />
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
-import type { SQLiteDatabase } from 'expo-sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { migrate } from '../../src/db/migrations';
+import { openDb } from './sqliteAdapter';
 
-/** Minimal expo-sqlite-shaped adapter over node:sqlite (the web path: withTransactionAsync). */
-function openDb(): { db: SQLiteDatabase; raw: DatabaseSync } {
-  const raw = new DatabaseSync(':memory:');
-  const db = {
-    getAllAsync: async (sql: string, ...params: unknown[]) => raw.prepare(sql).all(...(params as [])),
-    getFirstAsync: async (sql: string, ...params: unknown[]) =>
-      raw.prepare(sql).get(...(params as [])) ?? null,
-    execAsync: async (sql: string) => raw.exec(sql),
-    withTransactionAsync: async (task: () => Promise<void>) => {
-      raw.exec('BEGIN');
-      try {
-        await task();
-        raw.exec('COMMIT');
-      } catch (e) {
-        raw.exec('ROLLBACK');
-        throw e;
-      }
-    },
-  } as unknown as SQLiteDatabase;
-  return { db, raw };
-}
+/** Latest schema version (bump with each new migration). */
+const LATEST = 5;
 
 const version = (raw: DatabaseSync) =>
   (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
@@ -33,11 +14,11 @@ const version = (raw: DatabaseSync) =>
 test('fresh install reaches the latest version with item_flags and an empty cache', async () => {
   const { db, raw } = openDb();
   await migrate(db, true);
-  assert.equal(version(raw), 4);
+  assert.equal(version(raw), LATEST);
   assert.deepEqual(raw.prepare('SELECT * FROM item_flags').all(), []);
   // Idempotent: running again is a no-op.
   await migrate(db, true);
-  assert.equal(version(raw), 4);
+  assert.equal(version(raw), LATEST);
 });
 
 test('database from the local-apk branch build keeps its flags (re-keyed) and drops its cache', async () => {
@@ -62,7 +43,7 @@ test('database from the local-apk branch build keeps its flags (re-keyed) and dr
     INSERT INTO often_buy_cache VALUES ('молоко', 'silpo', '[{"name":"x"}]', 0, '2026-12-20');
   `);
   await migrate(db, true);
-  assert.equal(version(raw), 4);
+  assert.equal(version(raw), LATEST);
   const flags = raw
     .prepare('SELECT norm_name, starred_at, bookmarked_at, hidden_from_often_at FROM item_flags ORDER BY norm_name')
     .all();
@@ -81,7 +62,7 @@ test('database from our previous build (v2) upgrades without touching data', asy
   raw.exec(`INSERT INTO item_stats (norm_name, display_name) VALUES ('сир', 'Сир')`);
   raw.exec('PRAGMA user_version = 2');
   await migrate(db, true);
-  assert.equal(version(raw), 4);
+  assert.equal(version(raw), LATEST);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
 });
 
@@ -92,7 +73,7 @@ test('v3 → v4 drops the catalog cache (matching rework) and keeps user data', 
   raw.exec(`INSERT INTO often_buy_cache VALUES ('сир', 'atb', '[]', 1, '2026-12-22')`);
   raw.exec('PRAGMA user_version = 3');
   await migrate(db, true);
-  assert.equal(version(raw), 4);
+  assert.equal(version(raw), LATEST);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM often_buy_cache').get() as { n: number }).n, 0);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
 });

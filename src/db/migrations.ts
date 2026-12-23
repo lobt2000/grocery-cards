@@ -139,6 +139,17 @@ const MIGRATIONS: Migration[] = [
   // v4: matching rework (Silpo pack sizes, brand fields, per-chain search queries). Cached hits lack
   // pack sizes and cached misses came from the old search strings, so drop the cache.
   `DELETE FROM often_buy_cache;`,
+  // v5: shopping list — only user actions (manual items, ticks, snoozes); auto rows come from
+  // purchase predictions at read time.
+  `CREATE TABLE IF NOT EXISTS shopping_items (
+    source TEXT NOT NULL CHECK (source IN ('auto', 'manual')),
+    norm_name TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    checked_at TEXT,
+    snoozed_until TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (source, norm_name)
+  );`,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {

@@ -1,0 +1,101 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+import type { ShoppingSource, ShoppingState } from '../shopping/list';
+import { normalizeItemName } from '../util/itemName';
+import { addDays, dayKey } from './insightsMath';
+
+/**
+ * shopping_items queries. Each takes the db so tests can pass a node:sqlite adapter;
+ * app code calls them inside withWriteLock (see hooks/useShoppingList).
+ */
+
+type Row = {
+  source: ShoppingSource;
+  norm_name: string;
+  display_name: string;
+  checked_at: string | null;
+  snoozed_until: string | null;
+};
+
+export async function loadShoppingState(db: SQLiteDatabase): Promise<ShoppingState[]> {
+  const rows = await db.getAllAsync<Row>(
+    `SELECT source, norm_name, display_name, checked_at, snoozed_until
+     FROM shopping_items ORDER BY created_at, rowid`,
+  );
+  return rows.map((r) => ({
+    normName: r.norm_name,
+    displayName: r.display_name,
+    source: r.source,
+    checkedAt: r.checked_at,
+    snoozedUntil: r.snoozed_until,
+  }));
+}
+
+/** Adds a manual item (re-adding a ticked one un-ticks it). False for blank text. */
+export async function addManualItem(db: SQLiteDatabase, text: string, now: Date): Promise<boolean> {
+  const display = text.trim().replace(/\s+/g, ' ');
+  const norm = normalizeItemName(display);
+  if (!display || !norm) return false;
+  await db.runAsync(
+    `INSERT INTO shopping_items (source, norm_name, display_name, created_at)
+     VALUES ('manual', ?, ?, ?)
+     ON CONFLICT (source, norm_name) DO UPDATE SET checked_at = NULL`,
+    norm,
+    display,
+    now.toISOString(),
+  );
+  return true;
+}
+
+export async function setChecked(
+  db: SQLiteDatabase,
+  row: { source: ShoppingSource; normName: string; displayName: string },
+  checked: boolean,
+  now: Date,
+): Promise<void> {
+  const at = checked ? now.toISOString() : null;
+  await db.runAsync(
+    `INSERT INTO shopping_items (source, norm_name, display_name, checked_at, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (source, norm_name) DO UPDATE SET checked_at = excluded.checked_at`,
+    row.source,
+    row.normName,
+    row.displayName,
+    at,
+    now.toISOString(),
+  );
+}
+
+/** «Не потрібно»: hide an auto item until `untilDay` ('YYYY-MM-DD'); clears a tick. */
+export async function snoozeAuto(
+  db: SQLiteDatabase,
+  row: { normName: string; displayName: string },
+  untilDay: string,
+  now: Date,
+): Promise<void> {
+  await db.runAsync(
+    `INSERT INTO shopping_items (source, norm_name, display_name, snoozed_until, created_at)
+     VALUES ('auto', ?, ?, ?, ?)
+     ON CONFLICT (source, norm_name) DO UPDATE SET snoozed_until = excluded.snoozed_until, checked_at = NULL`,
+    row.normName,
+    row.displayName,
+    untilDay,
+    now.toISOString(),
+  );
+}
+
+/** Drops manual items ticked before today (local midnight) and long-stale auto state. */
+export async function purgeShopping(db: SQLiteDatabase, now: Date): Promise<void> {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  await db.runAsync(
+    `DELETE FROM shopping_items WHERE source = 'manual' AND checked_at IS NOT NULL AND checked_at < ?`,
+    midnight,
+  );
+  const staleTick = new Date(now.getTime() - 60 * 86_400_000).toISOString();
+  await db.runAsync(
+    `DELETE FROM shopping_items
+     WHERE source = 'auto' AND COALESCE(checked_at, '') < ?
+       AND (snoozed_until IS NULL OR snoozed_until < ?)`,
+    staleTick,
+    addDays(dayKey(now), -30),
+  );
+}

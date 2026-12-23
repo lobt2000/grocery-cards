@@ -1,0 +1,89 @@
+/// <reference types="node" />
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { migrate } from '../../src/db/migrations';
+import {
+  addManualItem,
+  loadShoppingState,
+  purgeShopping,
+  setChecked,
+  snoozeAuto,
+} from '../../src/db/shoppingList';
+import { openDb } from './sqliteAdapter';
+
+const DAY1 = new Date(2026, 11, 23, 12, 0);
+const DAY2 = new Date(2026, 11, 24, 8, 0);
+
+async function fresh() {
+  const { db, raw } = openDb();
+  await migrate(db, true);
+  return { db, raw };
+}
+
+test('migration v5 creates shopping_items', async () => {
+  const { raw } = await fresh();
+  assert.deepEqual(raw.prepare('SELECT * FROM shopping_items').all(), []);
+});
+
+test('whitespace-only manual text is ignored', async () => {
+  const { db } = await fresh();
+  assert.equal(await addManualItem(db, '   ', DAY1), false);
+  assert.deepEqual(await loadShoppingState(db), []);
+});
+
+test('manual add, tick, re-add un-ticks', async () => {
+  const { db } = await fresh();
+  assert.equal(await addManualItem(db, '  Батарейки ', DAY1), true);
+  let [row] = await loadShoppingState(db);
+  assert.deepEqual(row, {
+    normName: 'батарейки',
+    displayName: 'Батарейки',
+    source: 'manual',
+    checkedAt: null,
+    snoozedUntil: null,
+  });
+  await setChecked(db, row, true, DAY1);
+  [row] = await loadShoppingState(db);
+  assert.equal(row.checkedAt, DAY1.toISOString());
+  await addManualItem(db, 'батарейки', DAY1);
+  [row] = await loadShoppingState(db);
+  assert.equal(row.checkedAt, null);
+});
+
+test('ticking an auto item creates its state row; unticking clears it', async () => {
+  const { db } = await fresh();
+  const item = { source: 'auto' as const, normName: 'хліб', displayName: 'ХЛІБ' };
+  await setChecked(db, item, true, DAY1);
+  assert.equal((await loadShoppingState(db))[0].checkedAt, DAY1.toISOString());
+  await setChecked(db, item, false, DAY1);
+  assert.equal((await loadShoppingState(db))[0].checkedAt, null);
+});
+
+test('state keeps insertion order', async () => {
+  const { db } = await fresh();
+  await addManualItem(db, 'Б', DAY1);
+  await addManualItem(db, 'А', DAY1);
+  assert.deepEqual((await loadShoppingState(db)).map((r) => r.displayName), ['Б', 'А']);
+});
+
+test('purge after midnight drops ticked manual items only', async () => {
+  const { db } = await fresh();
+  await addManualItem(db, 'Серветки', DAY1);
+  await addManualItem(db, 'Батарейки', DAY1);
+  const [napkins] = await loadShoppingState(db);
+  await setChecked(db, napkins, true, DAY1);
+  await purgeShopping(db, DAY1);
+  assert.equal((await loadShoppingState(db)).length, 2, 'same day keeps it');
+  await purgeShopping(db, DAY2);
+  assert.deepEqual((await loadShoppingState(db)).map((r) => r.displayName), ['Батарейки']);
+});
+
+test('snoozeAuto stores the day and clears a tick', async () => {
+  const { db } = await fresh();
+  const item = { source: 'auto' as const, normName: 'хліб', displayName: 'ХЛІБ' };
+  await setChecked(db, item, true, DAY1);
+  await snoozeAuto(db, item, '2026-12-30', DAY1);
+  const [row] = await loadShoppingState(db);
+  assert.equal(row.snoozedUntil, '2026-12-30');
+  assert.equal(row.checkedAt, null);
+});
