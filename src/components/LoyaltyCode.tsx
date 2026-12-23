@@ -12,6 +12,8 @@ type Props = {
   payload: string | null;
   emptyHint: string;
   statusLine?: string | null;
+  /** Warning under the code, e.g. refresh failed and the saved code is shown. */
+  warnLine?: string | null;
   /** ↻ button: re-fetch the code from the store (shown when logged in). */
   canRefresh?: boolean;
   refreshing?: boolean;
@@ -28,6 +30,7 @@ export function LoyaltyCode({
   payload,
   emptyHint,
   statusLine,
+  warnLine,
   canRefresh,
   refreshing,
   onRefresh,
@@ -97,6 +100,7 @@ export function LoyaltyCode({
         </View>
       )}
 
+      {warnLine ? <Text style={styles.warn}>{warnLine}</Text> : null}
       {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
     </Pressable>
   );
@@ -154,4 +158,5 @@ const styles = StyleSheet.create({
   emptyText: { color: colors.muted, textAlign: 'center', lineHeight: 20 },
   setupLink: { fontWeight: '700' },
   status: { color: colors.muted, fontSize: 12, marginTop: 10, lineHeight: 16 },
+  warn: { color: colors.warn, fontSize: 13, fontWeight: '700', marginTop: 10 },
 });

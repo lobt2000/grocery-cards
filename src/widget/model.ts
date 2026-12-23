@@ -4,6 +4,7 @@
  */
 import { t } from '../i18n/uk';
 import { barRuns, encodeBarcode, isBarcodeFriendly } from '../util/barcode';
+import { formatClock } from '../util/savedAt';
 import type { TillStore } from '../util/tillSymbol';
 
 /** Root of the app: the cards tab. */
@@ -36,24 +37,13 @@ export function barcodeSvg(value: string): string | null {
   );
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-
-function sameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
 /**
  * Absolute time of the last code refresh. Widget text doesn't tick between redraws,
  * so a relative "N хв тому" would go stale.
  */
 export function formatUpdatedAt(ts: number | null, now: Date): string {
-  if (ts == null || !Number.isFinite(ts)) return t.widget.updatedUnknown;
-  const d = new Date(ts);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  if (sameDay(d, now)) return `оновлено о ${time}`;
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (sameDay(d, yesterday)) return `оновлено вчора о ${time}`;
-  return `оновлено ${pad(d.getDate())}.${pad(d.getMonth() + 1)} о ${time}`;
+  const clock = formatClock(ts, now);
+  return clock ? `оновлено ${clock}` : t.widget.updatedUnknown;
 }
 
 export type WidgetModel = {

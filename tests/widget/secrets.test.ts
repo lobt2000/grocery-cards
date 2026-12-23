@@ -39,3 +39,11 @@ test('a throwing listener does not break the setter', async () => {
   await assert.doesNotReject(secrets.setSilpoCardPayload('1'));
   off();
 });
+
+test('setSilpoCardPayload stamps its refresh time; clearing removes it', async () => {
+  await secrets.setSilpoCardPayload('4820000000000');
+  const at = await secrets.getSilpoCardUpdatedAt();
+  assert.ok(at != null && Math.abs(at - Date.now()) < 1000);
+  await secrets.setSilpoCardPayload(null);
+  assert.equal(await secrets.getSilpoCardUpdatedAt(), null);
+});

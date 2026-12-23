@@ -24,6 +24,7 @@ export function HomeScreen() {
     atbStatus,
     atbEmpty,
     silpoEmpty,
+    staleLine,
   } = useHomeCards();
 
   return (
@@ -44,6 +45,7 @@ export function HomeScreen() {
         refreshing={codeBusy.silpo}
         onRefresh={() => void refreshCode('silpo')}
         statusLine={silpoStatus}
+        warnLine={staleLine('silpo')}
         emptyHint={silpoEmpty}
         onPress={() => silpo && openFullscreen('silpo', silpo)}
         onSetupPress={() => router.push('/silpo-setup')}
@@ -58,6 +60,7 @@ export function HomeScreen() {
         refreshing={codeBusy.atb}
         onRefresh={() => void refreshCode('atb')}
         statusLine={atbStatus}
+        warnLine={staleLine('atb')}
         emptyHint={atbEmpty}
         onPress={() => atb && openFullscreen('atb', atb)}
         onSetupPress={() => router.push('/atb-setup')}

@@ -17,7 +17,7 @@ function closeFullscreen() {
 export function FullscreenCodeScreen() {
   const params = useLocalSearchParams<{ store?: string; payload?: string }>();
   const store = params.store === 'atb' ? 'atb' : 'silpo';
-  const { payload: code, refreshing } = useFullscreenCode(store, params.payload);
+  const { payload: code, refreshing, staleLine } = useFullscreenCode(store, params.payload);
   const payload = code ?? '';
   const accent = store === 'silpo' ? colors.silpo : colors.atb;
   const label = store === 'silpo' ? t.stores.silpo : t.stores.atb;
@@ -61,6 +61,7 @@ export function FullscreenCodeScreen() {
   return (
     <Pressable style={styles.root} onPress={closeFullscreen}>
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
+      {staleLine ? <Text style={styles.stale}>{staleLine}</Text> : null}
       {showBarcode ? (
         <View style={styles.barcode}>
           <TillCode store={store} value={payload} size={Math.min(width - 32, 420)} />
@@ -97,4 +98,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   hint: { marginTop: spacing.xl, color: '#666' },
+  // Dark orange: readable on the white fullscreen background.
+  stale: { color: '#C2410C', fontWeight: '700', marginTop: -spacing.md, marginBottom: spacing.lg },
 });

@@ -8,6 +8,7 @@ import { runSaleNotifyCycle } from '../notifications/runner';
 import { CARD_SOURCE_MANUAL, secrets } from '../storage/secrets';
 import { fetchAndStoreSilpoLoyaltyCard } from '../silpo/mcpClient';
 import { syncAllReceipts } from '../sync/receipts';
+import { staleCodeLine } from '../util/savedAt';
 import { singleFlight } from '../util/singleFlight';
 import type { TillStore } from '../util/tillSymbol';
 
@@ -53,12 +54,19 @@ export function useHomeCards() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [codeBusy, setCodeBusy] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
+  /** Last refresh attempt failed while logged in: the saved code is shown (offline at the till). */
+  const [codeStale, setCodeStale] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
+  const [updatedAt, setUpdatedAt] = useState<Record<TillStore, number | null>>({ silpo: null, atb: null });
 
   const load = useCallback(async () => {
     setSilpo(await secrets.getSilpoCardPayload());
     setAtb(await secrets.getAtbCardPayload());
     setSilpoLoggedIn(Boolean(await secrets.getSilpoAccessToken()));
     setAtbLoggedIn(Boolean(await getAtbBearer()));
+    setUpdatedAt({
+      silpo: await secrets.getSilpoCardUpdatedAt(),
+      atb: await secrets.getAtbCardUpdatedAt(),
+    });
   }, []);
 
   /** Refresh one store's code with a spinner; errors keep the cached code. */
@@ -67,13 +75,23 @@ export function useHomeCards() {
       setCodeBusy((b) => ({ ...b, [store]: true }));
       const started = Date.now();
       lastAutoAt[store] = started; // stamped first so focus + resume don't double-fire
+      let ok = false;
       try {
-        return await fetchTillCode(store, auto);
+        ok = await fetchTillCode(store, auto);
+        return ok;
       } catch {
         // Offline etc.: allow another automatic try soon instead of after the full interval.
         lastAutoAt[store] = started - AUTO_REFRESH_MS[store] + RETRY_AFTER_FAILURE_MS;
         return false;
       } finally {
+        // Only a logged-in store can fail to refresh; a manual Silpo code is never "stale".
+        const loggedIn = await (store === 'silpo'
+          ? (async () =>
+              Boolean(await secrets.getSilpoAccessToken()) &&
+              (await secrets.getSilpoCardSource()) !== CARD_SOURCE_MANUAL)()
+          : getAtbBearer().then(Boolean)
+        ).catch(() => false);
+        setCodeStale((c) => ({ ...c, [store]: loggedIn && !ok }));
         setCodeBusy((b) => ({ ...b, [store]: false }));
         await load().catch(() => {});
       }
@@ -169,5 +187,7 @@ export function useHomeCards() {
     atbStatus,
     atbEmpty,
     silpoEmpty: t.home.silpoEmpty,
+    staleLine: (store: TillStore) =>
+      codeStale[store] && (store === 'silpo' ? silpo : atb) ? staleCodeLine(updatedAt[store], new Date()) : null,
   };
 }

@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 
 const KEYS = {
   silpoCardPayload: 'silpo_card_payload',
+  /** ms epoch of the last Silpo code write (offline badge). */
+  silpoCardUpdatedAt: 'silpo_card_updated_at',
   /** 'manual' or CARD_SOURCE_API; absent = saved by the pre-v2 picker (may be an internal id). */
   silpoCardSource: 'silpo_card_source',
   silpoAccessToken: 'silpo_access_token',
@@ -87,6 +89,7 @@ function notifyCardChange(): void {
 
 async function setSilpoCardPayload(v: string | null): Promise<void> {
   await set(KEYS.silpoCardPayload, v);
+  await set(KEYS.silpoCardUpdatedAt, v == null || v === '' ? null : String(Date.now()));
   notifyCardChange();
 }
 
@@ -96,15 +99,19 @@ async function setAtbCardPayload(v: string | null): Promise<void> {
   notifyCardChange();
 }
 
-async function getAtbCardUpdatedAt(): Promise<number | null> {
-  const raw = await get(KEYS.atbCardUpdatedAt);
+async function getTimestamp(key: string): Promise<number | null> {
+  const raw = await get(key);
   const n = raw == null ? NaN : Number(raw);
   return Number.isFinite(n) ? n : null;
 }
 
+const getAtbCardUpdatedAt = () => getTimestamp(KEYS.atbCardUpdatedAt);
+const getSilpoCardUpdatedAt = () => getTimestamp(KEYS.silpoCardUpdatedAt);
+
 export const secrets = {
   getSilpoCardPayload: () => get(KEYS.silpoCardPayload),
   setSilpoCardPayload,
+  getSilpoCardUpdatedAt,
   getSilpoCardSource: () => get(KEYS.silpoCardSource),
   setSilpoCardSource: (v: string | null) => set(KEYS.silpoCardSource, v),
   getSilpoAccessToken: () => get(KEYS.silpoAccessToken),
