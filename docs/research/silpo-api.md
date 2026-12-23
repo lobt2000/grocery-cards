@@ -31,6 +31,11 @@ Also seen in community: `sf-ecom-api.silpo.ua`, `loyalty-platform-public-api.sil
       (rotating, can carry payment). Do not try to reproduce it. The app now renders the card
       number as a 1D barcode (EAN-13 if checksum valid, else CODE128), like the plastic card, which
       the programme rules treat as equivalent; QR kept as fallback on the fullscreen view.
+      Verified 2026-12-23 from an official-app screenshot (values not recorded here):
+      - The number printed above the app QR is a 13-digit card number with a valid EAN-13 check digit.
+      - The app QR decodes to a **684-digit numeric string** (~280 bytes) that does **not** contain
+        the card number, and the screen has a regenerate (↻) button → a signed/encrypted rotating
+        token (the same screen also offers «Оплата застосунком»). Not reproducible, by design.
 - [ ] Confirm a Silpo till scans the rendered barcode
 - [ ] Confirm offline-orders without cart/timeslot; else document required context
 - [ ] Map exact loyalty_info field names from a live response into this file
