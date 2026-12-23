@@ -21,7 +21,7 @@ const lastAutoAt: Record<TillStore, number> = { silpo: 0, atb: 0 };
 const RETRY_AFTER_FAILURE_MS = 5 * 60_000;
 
 /** Fetch one store's code. Concurrent callers (focus, resume, ↻) share one request. */
-function fetchCode(store: TillStore, auto: boolean): Promise<boolean> {
+export function fetchTillCode(store: TillStore, auto: boolean): Promise<boolean> {
   return singleFlight(`till-code:${store}:${auto ? 'auto' : 'manual'}`, async () => {
     if (store === 'silpo') {
       if (!(await secrets.getSilpoAccessToken())) return false;
@@ -68,7 +68,7 @@ export function useHomeCards() {
       const started = Date.now();
       lastAutoAt[store] = started; // stamped first so focus + resume don't double-fire
       try {
-        return await fetchCode(store, auto);
+        return await fetchTillCode(store, auto);
       } catch {
         // Offline etc.: allow another automatic try soon instead of after the full interval.
         lastAutoAt[store] = started - AUTO_REFRESH_MS[store] + RETRY_AFTER_FAILURE_MS;

@@ -1,16 +1,24 @@
 import { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import { TillCode } from '../components/TillCode';
+import { useFullscreenCode } from '../hooks/useFullscreenCode';
 import { isBarcodeFriendly } from '../util/barcode';
 import { router, useLocalSearchParams } from 'expo-router';
 import { t } from '../i18n/uk';
 import { colors, spacing } from '../theme';
 
+/** Opened from a widget/shortcut on a cold start there is nothing to go back to. */
+function closeFullscreen() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/');
+}
+
 export function FullscreenCodeScreen() {
   const params = useLocalSearchParams<{ store?: string; payload?: string }>();
   const store = params.store === 'atb' ? 'atb' : 'silpo';
-  const payload = params.payload ?? '';
+  const { payload: code, refreshing } = useFullscreenCode(store, params.payload);
+  const payload = code ?? '';
   const accent = store === 'silpo' ? colors.silpo : colors.atb;
   const label = store === 'silpo' ? t.stores.silpo : t.stores.atb;
   const { width } = useWindowDimensions();
@@ -40,14 +48,18 @@ export function FullscreenCodeScreen() {
   // Stale deep link / missing param — QR rendering throws on an empty value.
   if (!payload) {
     return (
-      <Pressable style={styles.root} onPress={() => router.back()}>
-        <Text style={styles.hint}>{t.fullscreen.empty}</Text>
+      <Pressable style={styles.root} onPress={closeFullscreen}>
+        {refreshing ? (
+          <ActivityIndicator color={accent} size="large" />
+        ) : (
+          <Text style={styles.hint}>{t.fullscreen.empty}</Text>
+        )}
       </Pressable>
     );
   }
 
   return (
-    <Pressable style={styles.root} onPress={() => router.back()}>
+    <Pressable style={styles.root} onPress={closeFullscreen}>
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
       {showBarcode ? (
         <View style={styles.barcode}>
