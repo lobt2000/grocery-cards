@@ -15,7 +15,10 @@ export function fullscreenUri(store: TillStore): string {
 
 /** Quiet zone each side, in modules (same as the in-app Barcode). */
 const QUIET = 11;
-/** Bar height in viewBox units; the widget stretches it (preserveAspectRatio="none"). */
+/**
+ * Bar height in viewBox units. The widget draws the SVG at its intrinsic width/height (AndroidSVG
+ * renderToPicture + ImageView FIT_CENTER), so the root must carry them or it becomes a 512×512 square.
+ */
 const BAR_HEIGHT = 40;
 
 /** 1D barcode as an SVG string for SvgWidget; null when a barcode wouldn't scan. */
@@ -28,7 +31,7 @@ export function barcodeSvg(value: string): string | null {
     .map(([x, w]) => `<rect x="${x + QUIET}" y="0" width="${w}" height="${BAR_HEIGHT}" fill="#000"/>`)
     .join('');
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${modules} ${BAR_HEIGHT}" preserveAspectRatio="none">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${modules}" height="${BAR_HEIGHT}" viewBox="0 0 ${modules} ${BAR_HEIGHT}" preserveAspectRatio="none">` +
     `<rect x="0" y="0" width="${modules}" height="${BAR_HEIGHT}" fill="#fff"/>${bars}</svg>`
   );
 }

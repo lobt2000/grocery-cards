@@ -24,6 +24,8 @@ test('barcodeSvg draws EAN-13 bars on white with quiet zones', () => {
   assert.ok(svg);
   assert.match(svg, /^<svg[^>]*viewBox="0 0 117 40"/); // 95 modules + 2×11 quiet
   assert.match(svg, /preserveAspectRatio="none"/);
+  // The widget renders the SVG at its intrinsic size (no viewBox-only 512×512 square fallback).
+  assert.match(svg, /^<svg[^>]* width="117" height="40"/);
   assert.match(svg, /fill="#fff"/);
   assert.ok((svg.match(/<rect/g) ?? []).length > 20);
 });

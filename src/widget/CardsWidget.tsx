@@ -24,7 +24,7 @@ export function CardsWidget({ model }: { model: WidgetModel }) {
         clickAction="OPEN_URI"
         clickActionData={{ uri: silpo.uri }}
         style={{
-          flex: 1,
+          flex: 3,
           height: 'match_parent',
           flexDirection: 'column',
           alignItems: 'center',
@@ -55,7 +55,7 @@ export function CardsWidget({ model }: { model: WidgetModel }) {
         clickAction="OPEN_URI"
         clickActionData={{ uri: atb.uri }}
         style={{
-          flex: 1,
+          flex: 2,
           height: 'match_parent',
           flexDirection: 'column',
           alignItems: 'center',

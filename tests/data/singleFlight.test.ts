@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSerialQueue, singleFlight } from '../../src/util/singleFlight';
+import { createCoalescer, createSerialQueue, singleFlight } from '../../src/util/singleFlight';
 
 test('same key shares one run, then runs again after settling', async () => {
   let calls = 0;
@@ -37,4 +37,33 @@ test('serial queue runs one at a time and survives failures', async () => {
   await assert.rejects(a);
   await b;
   assert.deepEqual(log, ['start a', 'end a', 'start b', 'end b']);
+});
+
+test('createCoalescer: calls during a run collapse into one trailing run', async () => {
+  let runs = 0;
+  let release!: () => void;
+  const run = createCoalescer(async () => {
+    runs += 1;
+    if (runs === 1) await new Promise<void>((r) => (release = r));
+  });
+  const first = run();
+  const a = run();
+  const b = run();
+  assert.equal(runs, 1);
+  release();
+  await Promise.all([first, a, b]);
+  assert.equal(runs, 2); // one trailing run sees the latest state, not one per call
+  await run();
+  assert.equal(runs, 3);
+});
+
+test('createCoalescer: a failing run does not block the next', async () => {
+  let runs = 0;
+  const run = createCoalescer(async () => {
+    runs += 1;
+    if (runs === 1) throw new Error('boom');
+  });
+  await assert.rejects(run());
+  await run();
+  assert.equal(runs, 2);
 });

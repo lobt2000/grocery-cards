@@ -20,3 +20,32 @@ export function createSerialQueue() {
     return run;
   };
 }
+
+/**
+ * At most one `fn` run at a time; calls made while it runs collapse into ONE trailing run, so the
+ * last run always starts after the last call (reads the latest state). Rejections reach the caller
+ * of that run; they never block later runs.
+ */
+export function createCoalescer(fn: () => Promise<void>): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  let trailing: Promise<void> | null = null;
+  const start = (): Promise<void> => {
+    const p = (async () => fn())().finally(() => {
+      if (running === p) running = null;
+    });
+    running = p;
+    return p;
+  };
+  return () => {
+    if (!running) return start();
+    if (!trailing) {
+      trailing = running
+        .catch(() => {})
+        .then(() => {
+          trailing = null;
+          return start();
+        });
+    }
+    return trailing;
+  };
+}

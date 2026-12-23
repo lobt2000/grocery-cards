@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import { requestWidgetUpdate, type WidgetTaskHandlerProps } from 'react-native-android-widget';
 import { secrets } from '../storage/secrets';
+import { createCoalescer } from '../util/singleFlight';
 import { CardsWidget } from './CardsWidget';
 import { buildWidgetModel, type WidgetModel } from './model';
 
@@ -29,16 +30,21 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps): Promise<
   }
 }
 
+/** Parallel code writes (↻ refreshes Silpo + ATB) must not let an older read draw last. */
+const coalescedRefresh = createCoalescer(async () => {
+  const model = await loadWidgetModel();
+  await requestWidgetUpdate({
+    widgetName: WIDGET_NAME,
+    renderWidget: () => <CardsWidget model={model} />,
+    widgetNotFound: () => {},
+  });
+});
+
 /** Re-render placed widgets from the cached codes. Android only; never throws. */
 export async function refreshCardsWidget(): Promise<void> {
   if (Platform.OS !== 'android') return;
   try {
-    const model = await loadWidgetModel();
-    await requestWidgetUpdate({
-      widgetName: WIDGET_NAME,
-      renderWidget: () => <CardsWidget model={model} />,
-      widgetNotFound: () => {},
-    });
+    await coalescedRefresh();
   } catch (e) {
     console.warn('[widget] refresh failed', e);
   }
