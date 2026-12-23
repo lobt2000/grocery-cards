@@ -7,6 +7,8 @@ Sideload only — not for Play Store.
 ## Features
 
 - **Cards**: Silpo card number as a 1D barcode (EAN-13 / CODE128, like the plastic card — the official app's QR is dynamic and is intentionally not reproduced), ATB as Data Matrix; ↻ refresh + auto-refresh; fullscreen + max brightness
+- **Home-screen widget** (Android, 4×2): Silpo barcode scannable straight from the home screen + ATB tile («оновлено о …»); each half opens that store's fullscreen code (ATB re-fetched on open). Redraws whenever a code is saved/cleared and after the background task
+- **Launcher shortcuts**: long-press the app icon → «Сільпо» / «АТБ» → fullscreen code (`grocerycards://fullscreen?store=silpo|atb`)
 - **Silpo**: official MCP OAuth (PKCE, token refresh) → loyalty card → online/offline order sync
 - **ATB**: SMS login → loyalty code + e-receipts
 - **Receipts**: SQLite history (`receipts` / `receipt_items`, versioned migrations via `PRAGMA user_version`)
