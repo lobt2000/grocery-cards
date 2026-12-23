@@ -1,6 +1,7 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
+import { refreshCardsWidget } from '../widget/refresh';
 import { getNotifyPermissionGranted } from './permissions';
 import { runSaleNotifyCycle } from './runner';
 import { getNotifySettings, type NotifySettings } from './settings';
@@ -12,6 +13,7 @@ const MINIMUM_INTERVAL_MINUTES = 60;
 TaskManager.defineTask(SALE_NOTIFY_TASK, async () => {
   try {
     await runSaleNotifyCycle();
+    await refreshCardsWidget();
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch (e) {
     console.warn('[sale-notify] background run failed', e);
