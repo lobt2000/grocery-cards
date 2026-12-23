@@ -1,0 +1,22 @@
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Shopping list copy. */
+export const ts = {
+  title: 'Список',
+  toBuy: 'Купити',
+  inBasket: 'У кошику',
+  addPlaceholder: 'Додати товар',
+  add: 'Додати',
+  filterAll: 'Усе',
+  onSale: 'акція',
+  snoozeHint: 'Дотик — у кошик · довге натискання — не потрібно',
+  emptyNoHistory: 'Ще немає чеків. Синхронізуйте Сільпо чи АТБ — і тут зʼявиться те, що закінчується.',
+  emptyNothing: 'Нічого не закінчується. Додайте товар вручну, якщо треба.',
+  emptyFilter: 'У цьому магазині зараз немає акцій на ваш список.',
+  /** «зазвичай раз на 7 дн · востаннє 12.12» */
+  usual: (gapDays: number, lastBoughtDay: string) => {
+    const [, m, d] = lastBoughtDay.split('-');
+    const gap = Math.max(1, Math.round(gapDays));
+    return `зазвичай раз на ${gap} дн · востаннє ${pad(Number(d))}.${pad(Number(m))}`;
+  },
+} as const;
