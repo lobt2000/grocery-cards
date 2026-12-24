@@ -7,7 +7,7 @@ import { loadItemImages, needsImageLookup, saveItemImages } from '../../src/db/i
 import { migrate } from '../../src/db/migrations';
 import type { CatalogResults } from '../../src/sync/saleMatches/catalogProbe';
 import type { CatalogHit, SaleMatch } from '../../src/sync/saleMatches/types';
-import { imagesFromCatalog, preferExact, prioritizeQueue } from '../../src/sync/itemImages';
+import { imagesFromCatalog, preferExact, prioritizeQueue, takeBacklog } from '../../src/sync/itemImages';
 import { openDb } from './sqliteAdapter';
 
 async function fresh() {
@@ -120,4 +120,15 @@ test('many pictures in one save, a repeated name keeps its found picture', async
   assert.equal(got.size, 320);
   assert.equal(got.get('n0')?.url, 'https://img/0.png');
   assert.equal(got.get('n319')?.url, 'https://img/319.png');
+});
+
+test('background pictures: next names in list order, skipping ones already handled', () => {
+  const row = (norm_name: string) => ({ norm_name });
+  const backlog = ['a', 'b', 'c', 'd', 'e'].map(row);
+  const known = new Set(['b', 'd']);
+  const { take, rest } = takeBacklog(backlog, known, 2);
+  assert.deepEqual(take.map((r) => r.norm_name), ['a', 'c']);
+  assert.deepEqual(rest.map((r) => r.norm_name), ['d', 'e']);
+  assert.deepEqual(takeBacklog(rest, known, 2).take.map((r) => r.norm_name), ['e']);
+  assert.deepEqual(takeBacklog([row('b')], known, 2), { take: [], rest: [] });
 });

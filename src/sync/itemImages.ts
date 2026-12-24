@@ -73,6 +73,20 @@ export function prioritizeQueue<T extends { norm_name: string }>(
   return { queue: [...front, ...rest], dropped };
 }
 
+/** Фон «Мої»: наступні `n` назв за порядком списку, крім уже прочитаних чи поставлених у чергу. */
+export function takeBacklog<T extends { norm_name: string }>(
+  backlog: readonly T[],
+  known: ReadonlySet<string>,
+  n: number,
+): { take: T[]; rest: T[] } {
+  const take: T[] = [];
+  let i = 0;
+  for (; i < backlog.length && take.length < n; i++) {
+    if (!known.has(backlog[i].norm_name)) take.push(backlog[i]);
+  }
+  return { take, rest: backlog.slice(i) };
+}
+
 /** Зберігає картинки; ніколи не кидає (це лише прикраса). */
 export async function recordItemImages(rows: ItemImageRow[]): Promise<void> {
   if (!rows.length) return;

@@ -89,7 +89,7 @@ export function ProposalsScreen() {
     builtAt,
     loadOftenPrices,
   } = useProposals();
-  const { images, ensure, ensureVisible } = useItemImages();
+  const { images, ensure, ensureVisible, fill } = useItemImages();
   const [filter, setFilter] = useState<SalesFilter>(ALL_SALES);
   const priceAlerts = usePriceAlerts(showToast);
   const { alertFor, open: openAlert } = priceAlerts;
@@ -138,6 +138,8 @@ export function ProposalsScreen() {
 
   // One picture per item in every tab: «Часто» and «Акції» items now, «Мої» as rows come into view.
   useEffect(() => ensure(often), [often, ensure]);
+  // «Мої» відкрито: решта картинок шукається у фоні, коли видимим рядкам нічого не треба
+  useEffect(() => fill(tab === 'mine' ? allItems : []), [tab, allItems, fill]);
   useEffect(() => {
     const norms = new Set(sales.map((m) => m.itemNorm));
     ensure(allItems.filter((i) => norms.has(i.norm_name)));
