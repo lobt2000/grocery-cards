@@ -40,6 +40,23 @@ Unlike Silpo, there is **no official public MCP/OAuth guest API**. Path = revers
 - `Shop-ID: <shop.id>`
 - `Authorization: Bearer <id_token>` — ATB uses the OIDC **`id_token`** (ES256), not only `access_token`
 
+### Sale groups and dates (zakaz, no login) — verified 2026-12-24
+
+Headers: `testzonetoken`, `Shop-ID: 1679`, `User-Agent: okhttp/4.12.0` (no `Authorization` needed).
+
+- `GET promo/actions` — the list of sale groups (~11): «Суперціна», «−10% з програмою лояльності»
+  (scan the ATB app at the till), «Ексклюзивна знижка з Карткою АТБ» (pay with the ATB Visa card),
+  «Акція 7 днів» (catalog 388, non-food — the app ignores it), …
+- `GET promo/actions/{id}?limit=1000` — one group with all its products. **`limit` works, `page` is
+  ignored.** Has `endDate` as `DD.MM.YYYY 00:00:00` and an HTML `description` with the period
+  («з 24.12.2026 по 30.12.2026»). The two sometimes disagree; the app uses the description's period
+  unless it is unparsable or already over, then falls back to `endDate`.
+- Product rows: `productCode`, `cardPrice` (price with the ATB card), `isOnlineOnly`, `discountText`,
+  `actionLabelList`. `GET product/{productCode}` also works.
+- Multisearch `offer_type` is always `["mobile"]` — not a sale signal.
+- App: index of product code → tags cached 6 h (stale fallback ≤ 7 days) in `kv_cache` by
+  `src/sync/saleMatches/promoSources.ts`.
+
 ### Cloudflare note
 
 Desktop Python often needs `curl_cffi` TLS impersonation. **On-device Expo/fetch** may behave differently (real device TLS). Expect 403s until headers/UA are tuned.

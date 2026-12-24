@@ -17,6 +17,7 @@ export const tn = {
   },
   notify: {
     sectionTitle: 'Сповіщення про акції',
+    collapsed: (on: number, total: number) => `Сповіщення · ${on} з ${total}`,
     immediate: 'Миттєві при зміні ціни',
     digest: 'Ранкове зведення (~09:00)',
     monthly: 'Підсумок місяця (1-го числа)',

@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -8,16 +7,20 @@ import {
   TextInput,
   View,
   type ListRenderItem,
+  type ListViewToken,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Button } from '../components/ui/Button';
 import { AlternativesSheet, type PickerState } from '../components/proposals/AlternativesSheet';
+import { updatedText } from '../components/proposals/display';
 import {
   applyPicks,
+  dropExpired,
   effectiveVerdict,
   filterItems,
+  filterSales,
   oftenSlot,
   visibleSales,
+  type SalesFilter,
   type Slot,
 } from '../components/proposals/logic';
 import { MineRow } from '../components/proposals/MineRow';
@@ -25,8 +28,11 @@ import { NotifySettingsBox } from '../components/proposals/NotifySettingsBox';
 import { OftenCard } from '../components/proposals/OftenCard';
 import { PriceAlertSheet } from '../components/proposals/PriceAlertSheet';
 import { SaleCard } from '../components/proposals/SaleCard';
+import { SalesFilterChips } from '../components/proposals/SalesFilterChips';
+import { StatusRow } from '../components/proposals/StatusRow';
 import { styles } from '../components/proposals/styles';
 import { Toast } from '../components/proposals/Toast';
+import { useItemImages } from '../hooks/useItemImages';
 import { usePriceAlerts } from '../hooks/usePriceAlerts';
 import { useProposals } from '../hooks/useProposals';
 import type { ItemStat } from '../db/frequency';
@@ -39,7 +45,7 @@ import { colors } from '../theme';
 const TABS = ['sales', 'often', 'mine'] as const;
 type Tab = (typeof TABS)[number];
 type Row =
-  | { type: 'sale'; key: string; match: SaleMatch }
+  | { type: 'sale'; key: string; match: SaleMatch; imageUrl: string | null }
   | {
       type: 'often';
       key: string;
@@ -47,6 +53,7 @@ type Row =
       silpo: Slot;
       atb: Slot;
       bestShop: StoreId | null;
+      imageUrl: string | null;
     }
   | { type: 'mine'; key: string; item: ItemStat; imageUrl: string | null };
 
@@ -54,6 +61,8 @@ type Row =
 const SEARCH_FROM = 10;
 
 const keyExtractor = (row: Row) => row.key;
+
+const ALL_SALES: SalesFilter = { store: 'all', inStore: false };
 
 export function ProposalsScreen() {
   const {
@@ -77,8 +86,11 @@ export function ProposalsScreen() {
     onVerdict,
     scanOffers,
     ensureSales,
+    builtAt,
     loadOftenPrices,
   } = useProposals();
+  const { images, ensure } = useItemImages();
+  const [filter, setFilter] = useState<SalesFilter>(ALL_SALES);
   const priceAlerts = usePriceAlerts(showToast);
   const { alertFor, open: openAlert } = priceAlerts;
   const [tab, setTab] = useState<Tab>('sales');
@@ -109,30 +121,72 @@ export function ProposalsScreen() {
     router.setParams({ tab: undefined });
   }, [linkedTab, ensureSales, loadOftenPrices]);
 
+  // Day key for sale dates; a new value only when the day changes, so cards stay memoized.
+  const today = dayKey(new Date());
+
   const visible = useMemo(() => visibleSales(matches, overrides), [matches, overrides]);
   const sales = useMemo(
-    () => visible.map((m) => applyPicks(m, picks, overrides)),
-    [visible, picks, overrides],
+    () => dropExpired(visible.map((m) => applyPicks(m, picks, overrides)), today),
+    [visible, picks, overrides, today],
+  );
+  const filtered = useMemo(() => filterSales(sales, filter), [sales, filter]);
+  const counts = useMemo(
+    () => ({
+      all: filterSales(sales, { store: 'all', inStore: filter.inStore }).length,
+      silpo: filterSales(sales, { store: 'silpo', inStore: filter.inStore }).length,
+      atb: filterSales(sales, { store: 'atb', inStore: filter.inStore }).length,
+    }),
+    [sales, filter.inStore],
+  );
+
+  // One picture per item in every tab: «Часто» and «Акції» items now, «Мої» as rows come into view.
+  useEffect(() => ensure(often), [often, ensure]);
+  useEffect(() => {
+    const norms = new Set(sales.map((m) => m.itemNorm));
+    ensure(allItems.filter((i) => norms.has(i.norm_name)));
+  }, [sales, allItems, ensure]);
+  const ensureRef = useRef(ensure);
+  useEffect(() => {
+    ensureRef.current = ensure;
+  }, [ensure]);
+  // FlatList rejects a new callback or config after the first render, so both are created once.
+  const [viewability] = useState(() => ({ itemVisiblePercentThreshold: 30 }));
+  const [onViewableItemsChanged] = useState(
+    () =>
+      ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+        const items = viewableItems.flatMap((v) => {
+          const row = v.item as Row | undefined;
+          return row?.type === 'mine' ? [row.item] : [];
+        });
+        if (items.length) ensureRef.current(items);
+      },
   );
 
   const rows = useMemo<Row[]>(() => {
     if (tab === 'sales') {
-      return sales.map((match) => ({
+      return filtered.map((match) => ({
         type: 'sale',
         key: `sale|${match.itemNorm ?? `${match.itemName}-${match.productKey ?? ''}`}`,
         match,
+        imageUrl:
+          (match.itemNorm ? images.get(match.itemNorm) : null) ??
+          match.silpoImageUrl ??
+          match.atbImageUrl,
       }));
     }
     if (tab === 'often') {
       return often.map((item) => {
         const price = oftenPrices.get(item.norm_name);
+        const silpo = oftenSlot(item.norm_name, price, 'silpo', picks, overrides);
+        const atb = oftenSlot(item.norm_name, price, 'atb', picks, overrides);
         return {
           type: 'often',
           key: `often|${item.norm_name}`,
           item,
-          silpo: oftenSlot(item.norm_name, price, 'silpo', picks, overrides),
-          atb: oftenSlot(item.norm_name, price, 'atb', picks, overrides),
+          silpo,
+          atb,
           bestShop: price?.bestShop ?? null,
+          imageUrl: images.get(item.norm_name) ?? silpo.imageUrl ?? atb.imageUrl,
         };
       });
     }
@@ -145,10 +199,10 @@ export function ProposalsScreen() {
         type: 'mine',
         key: `mine|${item.norm_name}`,
         item,
-        imageUrl: image?.imageUrl ?? null,
+        imageUrl: images.get(item.norm_name) ?? image?.imageUrl ?? null,
       };
     });
-  }, [tab, sales, often, allItems, query, oftenPrices, picks, overrides]);
+  }, [tab, filtered, often, allItems, query, oftenPrices, picks, overrides, images]);
 
   const pickFromSale = useCallback((m: SaleMatch, store: StoreId) => {
     if (!m.itemNorm) return;
@@ -173,9 +227,6 @@ export function ProposalsScreen() {
     [picker, pickVariant],
   );
 
-  // Day key for sale dates; a new value only when the day changes, so cards stay memoized.
-  const today = dayKey(new Date());
-
   const renderItem = useCallback<ListRenderItem<Row>>(
     ({ item: row }) => {
       switch (row.type) {
@@ -184,7 +235,7 @@ export function ProposalsScreen() {
           return (
             <SaleCard
               match={m}
-              imageUrl={m.silpoImageUrl ?? m.atbImageUrl}
+              imageUrl={row.imageUrl}
               today={today}
               silpoVerdict={effectiveVerdict(
                 overrides,
@@ -212,7 +263,7 @@ export function ProposalsScreen() {
           return (
             <OftenCard
               item={row.item}
-              imageUrl={row.silpo.imageUrl ?? row.atb.imageUrl}
+              imageUrl={row.imageUrl}
               today={today}
               silpo={row.silpo}
               atb={row.atb}
@@ -253,17 +304,22 @@ export function ProposalsScreen() {
     mine: t.proposals.tabMine(allItems.length),
   };
   const emptyText: Record<Tab, string> = {
-    sales: t.proposals.emptySales,
+    sales: sales.length ? t.proposals.nothingFiltered : t.proposals.emptySales,
     often: t.proposals.emptyOften,
     mine: allItems.length ? t.proposals.nothingFound : t.proposals.emptyMine,
   };
 
+  const now = new Date();
+  const statusText =
+    tab === 'sales'
+      ? [updatedText(builtAt, now), t.proposals.salesCount(sales.length)].filter(Boolean).join(' · ')
+      : pricingBusy
+        ? t.proposals.pricing
+        : updatedText(builtAt, now);
+
   // Елемент, а не компонент: інакше поле пошуку губить фокус на кожній літері.
   const header = (
     <>
-      <Text style={styles.sub}>{t.proposals.subtitle}</Text>
-      <NotifySettingsBox priceAlerts={priceAlerts.list} onEditAlert={priceAlerts.openSaved} />
-
       <View style={styles.tabs}>
         {TABS.map((key) => (
           <Pressable
@@ -278,6 +334,17 @@ export function ProposalsScreen() {
         ))}
       </View>
 
+      {tab !== 'mine' ? (
+        <StatusRow
+          text={statusText}
+          busy={busy || (tab === 'often' && pricingBusy)}
+          onRefresh={() => void scanOffers()}
+        />
+      ) : null}
+      {msg ? <Text style={styles.msg}>{msg}</Text> : null}
+      {tab === 'sales' && sales.length ? (
+        <SalesFilterChips value={filter} onChange={setFilter} counts={counts} />
+      ) : null}
       {tab === 'mine' ? (
         <>
           <Text style={styles.sub}>{t.proposals.mineHint}</Text>
@@ -294,19 +361,9 @@ export function ProposalsScreen() {
             />
           ) : null}
         </>
-      ) : (
-        <Button label={t.proposals.reload} busy={busy} onPress={scanOffers} style={styles.reload} />
-      )}
-      {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-      {pricingBusy && tab === 'often' ? (
-        <View style={styles.pricingRow}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={styles.hint}>{t.proposals.pricing}</Text>
-        </View>
       ) : null}
-      {tab !== 'mine' && rows.length ? (
-        <Text style={styles.sub}>{t.proposals.variantsHint}</Text>
-      ) : null}
+      <NotifySettingsBox priceAlerts={priceAlerts.list} onEditAlert={priceAlerts.openSaved} />
+      {rows.length ? <Text style={styles.copyHint}>{t.proposals.copyHintOnce}</Text> : null}
     </>
   );
 
@@ -323,7 +380,8 @@ export function ProposalsScreen() {
           <RefreshControl refreshing={busy} onRefresh={scanOffers} tintColor={colors.text} />
         }
         keyboardShouldPersistTaps="handled"
-        removeClippedSubviews
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewability}
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={7}

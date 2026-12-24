@@ -24,6 +24,21 @@ Also seen in community: `sf-ecom-api.silpo.ua`, `loyalty-platform-public-api.sil
 - Card payload: best-effort parse of `silpo_get_loyalty_info`
 - Receipts: best-effort `silpo_get_my_offline_orders` → SQLite
 
+## Sale groups and dates (public, no login) — verified 2026-12-24
+
+- List: `GET https://sf-ecom-api.silpo.ua/v1/uk/branches/{branchId}/products?search=…` — each row has
+  `promotions: [{ id, type }]` and `specialPrices` (bulk / every-N prices).
+- Detail: `GET https://sf-ecom-api.silpo.ua/v1/uk/branches/{branchId}/products/{externalProductId}` —
+  `promotionsDetails: [{ id, name, description, startAt, stopAt }]`. Dates are per product.
+  **`stopAt` is exclusive**: `…T00:00:00+00:00` is the day *after* the last day, whatever the phone's
+  time zone. 404 → product gone.
+- Promotion ids seen: `only_online` (Тільки Онлайн), `melkoopt` (Гуртом дешевше: online, price
+  `from` N items), `kupuy_ta_zaoshadjuy` (online, every N-th), `cinodidjiky` (Цінодіджики: only with
+  the Silpo app), `cinotyzhyky`, `znyzhkonyk`, `katalog-tarilka`, `additional`. `type: "set"` ids
+  (`national-cashback`, …) are not discounts.
+- App: list tags in `src/sync/saleMatches/promos.ts`; details cached 12 h (or until a tag ends) in
+  `kv_cache` by `src/sync/saleMatches/promoSources.ts`.
+
 ## Spike checklist
 
 - [x] Confirm mobile-friendly OAuth entry (MCP DCR + PKCE)

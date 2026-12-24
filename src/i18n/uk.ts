@@ -1,3 +1,5 @@
+import { pluralUk } from '../util/plural';
+
 export const t = {
   brand: 'Grocery Cards',
   stores: {
@@ -169,8 +171,6 @@ export const t = {
   },
   proposals: {
     title: 'Пропозиції',
-    subtitle:
-      'Акції з ваших чеків і порівняння Сільпо / АТБ. Вагові ціни зводимо до ₴/кг (якщо в каталозі ₴/100 г — множимо ×10). Показуємо фото з каталогу.',
     tabSales: (n: number) => `Акції (${n})`,
     tabMine: (n: number) => `Мої товари (${n})`,
     emptyMine: 'Ще немає товарів — синхронізуйте чеки.',
@@ -182,7 +182,6 @@ export const t = {
     noAnalog: 'немає аналога',
     closeSheet: 'Закрити',
     tapToChoose: 'обрати ▾',
-    variantsHint: 'Торкніться магазину, щоб змінити варіант',
     star: 'Додати в Часто купую',
     unstar: 'Прибрати зірку',
     bookmark: 'Закріпити в топі',
@@ -194,7 +193,13 @@ export const t = {
     starred: 'в Часто',
     bookmarked: 'в топі',
     tabOften: (n: number) => `Часто купую (${n})`,
-    reload: 'Оновити й шукати акції',
+    refresh: 'Оновити',
+    refreshing: 'Оновлюю…',
+    salesCount: (n: number) => `${n} ${pluralUk(n, ['акція', 'акції', 'акцій'])}`,
+    filterAll: 'Усі',
+    filterInStore: 'У магазині',
+    filterInStoreHint: 'Сховати акції, що діють лише онлайн',
+    nothingFiltered: 'Немає акцій за цим фільтром',
     pricing: 'Завантажую варіанти з каталогів…',
     emptySales:
       'Поки немає акцій. Синхронізуйте чеки, потім «Оновити». Потрібна реальна акційна ціна хоча б в одному магазині.',
