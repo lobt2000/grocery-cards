@@ -1,5 +1,33 @@
 export type StoreId = 'silpo' | 'atb';
 
+/** Де діє знижка: лише онлайн, із застосунком магазину, з карткою, у магазині. */
+export type PromoWhere = 'online' | 'app' | 'card' | 'store';
+
+/** Акція, у якій бере участь товар: назва групи, де діє, дати. */
+export type PromoTag = {
+  /** 'silpo:only_online', 'atb:547', 'atb:card', 'atb:online' */
+  key: string;
+  label: string;
+  /** null — невідомо. */
+  where: PromoWhere | null;
+  /** 'YYYY-MM-DD', перший день. */
+  startDate: string | null;
+  /** 'YYYY-MM-DD', останній день (включно). */
+  endDate: string | null;
+  /** «від 2 шт — 33.90 ₴», «3-тя — 0.19 ₴», «з карткою 15.50 ₴» */
+  note: string | null;
+};
+
+/** Група акцій АТБ (`promo/actions/{id}`). */
+export type AtbAction = {
+  id: number;
+  title: string;
+  /** Як віддає АТБ: 'DD.MM.YYYY HH:MM:SS'. */
+  endDate: string | null;
+  /** HTML. */
+  description: string | null;
+};
+
 export type SaleMatch = {
   itemName: string;
   productKey: string | null;
