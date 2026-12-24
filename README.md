@@ -52,6 +52,22 @@ Or in the cloud (every EAS profile builds an APK):
 npx eas-cli@latest build --platform android --profile preview
 ```
 
+Or with GitHub Actions (no EAS build needed): `.github/workflows/android.yml` builds the APK on every
+push to `master`, on pull requests, and on demand (Actions → Android build → Run workflow). Download it
+from the run's **Artifacts** (`grocery-cards-release`).
+
+It signs with these repository secrets (Settings → Secrets and variables → Actions). Use the EAS keystore,
+otherwise the APK will not install over the existing app. Download it with
+`npx eas-cli@latest credentials -p android` → preview → credentials.json → Download; the values are in
+`credentials.json`:
+
+| Secret | Value |
+|--------|-------|
+| `SIGNING_KEYSTORE_BASE64` | the keystore file, base64-encoded |
+| `SIGNING_KEYSTORE_PASSWORD` | `keystorePassword` |
+| `SIGNING_KEY_ALIAS` | `keyAlias` |
+| `SIGNING_KEY_PASSWORD` | `keyPassword` |
+
 Install the APK on the phone (allow installs from unknown sources). App icons are generated from
 `scripts/generate-app-icons.mjs` (`npm run icons`).
 
