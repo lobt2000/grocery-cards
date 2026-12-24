@@ -153,6 +153,12 @@ const MIGRATIONS: Migration[] = [
   // v6: cut-off receipt names now match the catalog product that continues them; cached misses
   // (kept 24 h) came from the old rule.
   `DELETE FROM often_buy_cache;`,
+  // v7: generic JSON cache rows — the last complete sale list, ATB promo index, Silpo promo details.
+  `CREATE TABLE IF NOT EXISTS kv_cache (
+    key TEXT PRIMARY KEY NOT NULL,
+    json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );`,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {

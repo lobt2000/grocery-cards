@@ -10,6 +10,7 @@ import { buildOfferIndex, matchOffers } from './offerMatch';
 import { fetchOffers } from './offers';
 import { buildOftenBuyPriceRows } from './oftenBuy';
 import { bestHit } from './rank';
+import { saveSaleMatches } from './saved';
 import type { OftenBuyPrice, SaleMatch, StoreId } from './types';
 
 /**
@@ -64,6 +65,8 @@ export async function buildSaleMatches(): Promise<{
   );
 
   const oftenBuyPrices = buildOftenBuyPriceRows(often, catalog, matchByNorm);
+  // Only a complete run replaces the saved list: a store that failed would be missing from it.
+  if (failedStores.length === 0) await saveSaleMatches(matches, new Date());
 
   const idMatches = matches.filter((m) => m.matchBy === 'id').length;
   const oftenWithPrice = oftenBuyPrices.filter(
