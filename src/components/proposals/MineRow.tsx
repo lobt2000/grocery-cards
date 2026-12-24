@@ -1,11 +1,12 @@
 /** Рядок «Мої товари»: вся історія покупок; зірка додає в «Часто купую». */
 import { memo } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { t } from '../../i18n/uk';
 import { colors } from '../../theme';
-import { formatMoneyUah } from '../../util/units';
 import { CopyableTitle } from './CopyableTitle';
+import { purchasesLine } from './display';
 import { IconButton } from './IconButton';
+import { ItemThumb } from './ItemThumb';
 import type { OftenItem } from './logic';
 import { styles } from './styles';
 
@@ -23,15 +24,7 @@ export const MineRow = memo(function MineRow({
   const starred = Boolean(item.starred_at);
   return (
     <View style={[styles.card, styles.itemHeader, styles.mineRow]}>
-      {imageUrl ? (
-        <Image source={{ uri: imageUrl }} style={styles.variantImg} resizeMode="contain" />
-      ) : (
-        <View style={[styles.variantImg, styles.variantImgEmpty]}>
-          <Text style={styles.variantImgLetter}>
-            {item.display_name.trim().charAt(0).toUpperCase() || '?'}
-          </Text>
-        </View>
-      )}
+      <ItemThumb uri={imageUrl} name={item.display_name} />
       <View style={styles.itemBody}>
         <CopyableTitle name={item.display_name} onCopied={onCopied} />
         {starred ? (
@@ -39,12 +32,7 @@ export const MineRow = memo(function MineRow({
             <Text style={styles.badge}>{t.proposals.starred}</Text>
           </View>
         ) : null}
-        <Text style={styles.meta}>
-          {item.receipt_count} чеків · к-сть≈{item.buy_count}
-          {item.last_price_cents != null
-            ? ` · востаннє ${formatMoneyUah(item.last_price_cents)}`
-            : ''}
-        </Text>
+        <Text style={styles.meta}>{purchasesLine(item)}</Text>
       </View>
       <IconButton
         name={starred ? 'star' : 'star-outline'}

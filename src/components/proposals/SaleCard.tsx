@@ -1,17 +1,20 @@
 import { memo } from 'react';
 import { Text, View } from 'react-native';
-import type { SaleMatch, StoreId } from '../../sync/saleMatches/types';
-import { formatMoneyUah } from '../../util/units';
 import { tn } from '../../i18n/notify';
+import type { SaleMatch, StoreId } from '../../sync/saleMatches/types';
 import { colors } from '../../theme';
 import { CopyableTitle } from './CopyableTitle';
+import { purchasesLine } from './display';
 import { IconButton } from './IconButton';
+import { ItemThumb } from './ItemThumb';
 import { canChoose, saveLine, type Verdict, type VerdictRequest } from './logic';
-import { ShopSlot } from './ShopSlot';
+import { StoreRow } from './StoreRow';
 import { styles } from './styles';
 
 export const SaleCard = memo(function SaleCard({
   match,
+  imageUrl,
+  today,
   silpoVerdict,
   atbVerdict,
   onCopied,
@@ -21,6 +24,10 @@ export const SaleCard = memo(function SaleCard({
   onAlert,
 }: {
   match: SaleMatch;
+  /** Картинка товару (одна на всі вкладки). */
+  imageUrl: string | null;
+  /** 'YYYY-MM-DD' — для дат акцій. */
+  today: string;
   silpoVerdict: Verdict;
   atbVerdict: Verdict;
   onCopied: (msg: string) => void;
@@ -31,8 +38,9 @@ export const SaleCard = memo(function SaleCard({
   onAlert?: (match: SaleMatch) => void;
 }) {
   const save = saveLine(match);
-  const shop = (store: StoreId, verdict: Verdict) => (
-    <ShopSlot
+  const bothPriced = match.silpoPriceCents != null && match.atbPriceCents != null;
+  const row = (store: StoreId, verdict: Verdict) => (
+    <StoreRow
       store={store}
       itemName={match.itemName}
       itemNorm={match.itemNorm}
@@ -54,6 +62,8 @@ export const SaleCard = memo(function SaleCard({
         Boolean(match.itemNorm) &&
         canChoose(match[`${store}Alternatives`] ?? [], match[`${store}PriceCents`] != null)
       }
+      best={bothPriced && match.bestShop === store && match[`${store}OnSale`]}
+      today={today}
       onVerdict={onVerdict}
       onPick={() => onPick(match, store)}
     />
@@ -61,9 +71,17 @@ export const SaleCard = memo(function SaleCard({
 
   return (
     <View style={styles.card}>
-      <View style={styles.titleRow}>
-        <View style={styles.titleGrow}>
+      <View style={styles.itemHeader}>
+        <ItemThumb uri={imageUrl} name={match.itemName} />
+        <View style={styles.itemBody}>
           <CopyableTitle name={match.itemName} onCopied={onCopied} />
+          <Text style={styles.meta}>
+            {purchasesLine({
+              receipt_count: match.receiptCount,
+              last_price_cents: match.lastPriceCents,
+            })}
+          </Text>
+          {alertCents ? <Text style={styles.meta}>{tn.alert.saved(alertCents)}</Text> : null}
         </View>
         {onAlert ? (
           <IconButton
@@ -75,14 +93,9 @@ export const SaleCard = memo(function SaleCard({
           />
         ) : null}
       </View>
-      {alertCents ? <Text style={styles.meta}>{tn.alert.saved(alertCents)}</Text> : null}
-      <Text style={styles.meta}>
-        Часто купуєте · востаннє {formatMoneyUah(match.lastPriceCents)}
-        {match.receiptCount > 0 ? ` · ${match.receiptCount} чеків` : ''}
-      </Text>
-      <View style={styles.priceRow}>
-        {shop('silpo', silpoVerdict)}
-        {shop('atb', atbVerdict)}
+      <View style={styles.storeRows}>
+        {row('silpo', silpoVerdict)}
+        {row('atb', atbVerdict)}
       </View>
       {save ? <Text style={styles.save}>{save}</Text> : null}
     </View>

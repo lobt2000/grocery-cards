@@ -1,12 +1,15 @@
 /** Нижня шторка вибору варіанта з каталогу. */
-import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { dayKey } from '../../db/insightsMath';
 import { t } from '../../i18n/uk';
 import type { CatalogVariant, StoreId } from '../../sync/saleMatches/types';
 import { spacing } from '../../theme';
 import { formatMoneyUah } from '../../util/units';
+import { ItemThumb } from './ItemThumb';
 import { variantKey, variantPrices } from './logic';
-import { SHOPS } from './ShopSlot';
+import { PromoChips } from './PromoChips';
+import { SHOPS } from './shops';
 import { styles } from './styles';
 
 export type PickerState = {
@@ -19,10 +22,12 @@ export type PickerState = {
 function VariantRow({
   variant: v,
   selected,
+  today,
   onPress,
 }: {
   variant: CatalogVariant;
   selected: boolean;
+  today: string;
   onPress: () => void;
 }) {
   const { price, old, onSale, unitLabel } = variantPrices(v);
@@ -35,15 +40,7 @@ function VariantRow({
       accessibilityRole="button"
       accessibilityState={{ selected }}
     >
-      {v.imageUrl ? (
-        <Image source={{ uri: v.imageUrl }} style={styles.variantImg} resizeMode="contain" />
-      ) : (
-        <View style={[styles.variantImg, styles.variantImgEmpty]}>
-          <Text style={styles.variantImgLetter}>
-            {(v.brand ?? v.name).trim().charAt(0).toUpperCase() || '?'}
-          </Text>
-        </View>
-      )}
+      <ItemThumb uri={v.imageUrl} name={v.brand ?? v.name} size={64} />
       <View style={styles.itemBody}>
         <Text style={styles.variantName} numberOfLines={2}>
           {v.name}
@@ -71,6 +68,7 @@ function VariantRow({
             на вітрині ≈ {formatMoneyUah(v.shelfPer100gCents)} / 100 г
           </Text>
         ) : null}
+        <PromoChips tags={v.promos ?? []} today={today} />
       </View>
     </Pressable>
   );
@@ -86,6 +84,7 @@ export function AlternativesSheet({
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const today = dayKey(new Date());
   return (
     <Modal visible={picker != null} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.sheetRoot}>
@@ -105,6 +104,7 @@ export function AlternativesSheet({
                   key={`${variantKey(v)}#${i}`}
                   variant={v}
                   selected={variantKey(v) === picker.selectedKey}
+                  today={today}
                   onPress={() => onSelect(v)}
                 />
               ))}

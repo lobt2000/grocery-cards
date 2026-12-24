@@ -4,17 +4,21 @@ import { Text, View } from 'react-native';
 import { t } from '../../i18n/uk';
 import type { StoreId } from '../../sync/saleMatches/types';
 import { colors } from '../../theme';
-import { formatMoneyUah } from '../../util/units';
 import { CopyableTitle } from './CopyableTitle';
+import { purchasesLine } from './display';
 import { IconButton } from './IconButton';
+import { ItemThumb } from './ItemThumb';
 import { canChoose, type OftenItem, type Slot, type VerdictRequest } from './logic';
-import { ShopSlot } from './ShopSlot';
+import { StoreRow } from './StoreRow';
 import { styles } from './styles';
 
 export const OftenCard = memo(function OftenCard({
   item,
+  imageUrl,
+  today,
   silpo,
   atb,
+  bestShop,
   pricingBusy,
   onCopied,
   onVerdict,
@@ -23,8 +27,13 @@ export const OftenCard = memo(function OftenCard({
   onRemove,
 }: {
   item: OftenItem;
+  /** Картинка товару (одна на всі вкладки). */
+  imageUrl: string | null;
+  today: string;
   silpo: Slot;
   atb: Slot;
+  /** Де дешевше за даними цін; позначка лише коли ціни є в обох. */
+  bestShop: StoreId | null;
   pricingBusy: boolean;
   onCopied: (msg: string) => void;
   onVerdict: (request: VerdictRequest) => void;
@@ -33,14 +42,17 @@ export const OftenCard = memo(function OftenCard({
   onRemove: (item: OftenItem) => void;
 }) {
   const bookmarked = Boolean(item.bookmarked_at);
-  const shop = (store: StoreId, slot: Slot) => (
-    <ShopSlot
+  const bothPriced = silpo.priceCents != null && atb.priceCents != null;
+  const row = (store: StoreId, slot: Slot) => (
+    <StoreRow
       store={store}
       itemName={item.display_name}
       itemNorm={item.norm_name}
       slot={slot}
       canPick={canChoose(slot.alternatives, slot.priceCents != null)}
       searching={pricingBusy}
+      best={bothPriced && bestShop === store}
+      today={today}
       onVerdict={onVerdict}
       onPick={() => onPick(item.norm_name, store, slot)}
     />
@@ -49,6 +61,7 @@ export const OftenCard = memo(function OftenCard({
   return (
     <View style={styles.card}>
       <View style={styles.itemHeader}>
+        <ItemThumb uri={imageUrl} name={item.display_name} />
         <View style={styles.itemBody}>
           <CopyableTitle name={item.display_name} onCopied={onCopied} />
           {bookmarked || item.starred_at ? (
@@ -57,10 +70,7 @@ export const OftenCard = memo(function OftenCard({
               {item.starred_at ? <Text style={styles.badge}>{t.proposals.starred}</Text> : null}
             </View>
           ) : null}
-          <Text style={styles.meta}>
-            {item.receipt_count} чеків · к-сть≈{item.buy_count} · востаннє{' '}
-            {formatMoneyUah(item.last_price_cents)}
-          </Text>
+          <Text style={styles.meta}>{purchasesLine(item)}</Text>
         </View>
         <IconButton
           name={bookmarked ? 'bookmark' : 'bookmark-outline'}
@@ -76,9 +86,9 @@ export const OftenCard = memo(function OftenCard({
           onPress={() => onRemove(item)}
         />
       </View>
-      <View style={styles.priceRow}>
-        {shop('silpo', silpo)}
-        {shop('atb', atb)}
+      <View style={styles.storeRows}>
+        {row('silpo', silpo)}
+        {row('atb', atb)}
       </View>
     </View>
   );

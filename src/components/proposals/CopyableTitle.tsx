@@ -15,9 +15,15 @@ export function CopyableTitle({
     onCopied(t.proposals.copied(`${name.slice(0, 40)}${name.length > 40 ? '…' : ''}`));
   };
   return (
-    <Pressable onPress={copy} onLongPress={copy}>
-      <Text style={styles.cardTitle}>{name}</Text>
-      <Text style={styles.copyHint}>{t.proposals.copyHint}</Text>
+    <Pressable
+      onPress={copy}
+      onLongPress={copy}
+      accessibilityRole="button"
+      accessibilityHint={t.proposals.copyHintOnce}
+    >
+      <Text style={styles.cardTitle} numberOfLines={2}>
+        {name}
+      </Text>
     </Pressable>
   );
 }

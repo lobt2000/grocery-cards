@@ -30,6 +30,7 @@ import { Toast } from '../components/proposals/Toast';
 import { usePriceAlerts } from '../hooks/usePriceAlerts';
 import { useProposals } from '../hooks/useProposals';
 import type { ItemStat } from '../db/frequency';
+import { dayKey } from '../db/insightsMath';
 import { t } from '../i18n/uk';
 import type { CatalogVariant, SaleMatch } from '../sync/saleMatches';
 import type { StoreId } from '../sync/saleMatches/types';
@@ -39,7 +40,14 @@ const TABS = ['sales', 'often', 'mine'] as const;
 type Tab = (typeof TABS)[number];
 type Row =
   | { type: 'sale'; key: string; match: SaleMatch }
-  | { type: 'often'; key: string; item: ItemStat; silpo: Slot; atb: Slot }
+  | {
+      type: 'often';
+      key: string;
+      item: ItemStat;
+      silpo: Slot;
+      atb: Slot;
+      bestShop: StoreId | null;
+    }
   | { type: 'mine'; key: string; item: ItemStat; imageUrl: string | null };
 
 /** Пошук з'являється, коли список довгий. */
@@ -124,6 +132,7 @@ export function ProposalsScreen() {
           item,
           silpo: oftenSlot(item.norm_name, price, 'silpo', picks, overrides),
           atb: oftenSlot(item.norm_name, price, 'atb', picks, overrides),
+          bestShop: price?.bestShop ?? null,
         };
       });
     }
@@ -164,6 +173,9 @@ export function ProposalsScreen() {
     [picker, pickVariant],
   );
 
+  // Day key for sale dates; a new value only when the day changes, so cards stay memoized.
+  const today = dayKey(new Date());
+
   const renderItem = useCallback<ListRenderItem<Row>>(
     ({ item: row }) => {
       switch (row.type) {
@@ -172,6 +184,8 @@ export function ProposalsScreen() {
           return (
             <SaleCard
               match={m}
+              imageUrl={m.silpoImageUrl ?? m.atbImageUrl}
+              today={today}
               silpoVerdict={effectiveVerdict(
                 overrides,
                 m.itemNorm,
@@ -198,8 +212,11 @@ export function ProposalsScreen() {
           return (
             <OftenCard
               item={row.item}
+              imageUrl={row.silpo.imageUrl ?? row.atb.imageUrl}
+              today={today}
               silpo={row.silpo}
               atb={row.atb}
+              bestShop={row.bestShop}
               pricingBusy={pricingBusy}
               onCopied={setMsg}
               onVerdict={onVerdict}
@@ -215,6 +232,7 @@ export function ProposalsScreen() {
       }
     },
     [
+      today,
       overrides,
       pricingBusy,
       setMsg,
