@@ -152,8 +152,15 @@ export function incompatibility(q: ProductName, h: ProductName, opts?: { ignoreB
     return 'processing-mismatch';
   }
   if (a.carbonation && b.carbonation && a.carbonation !== b.carbonation) return 'carbonation-mismatch';
-  if (b.flavored && !a.flavored) return 'flavored';
-  if (!sameList(q.flavors, h.flavors)) return 'flavor-mismatch';
+  // Чек обрізав назву, а хіт її продовжує («…з цілими» → «…з цілими лісовими горіхами»):
+  // смак міг бути в обрізаній частині, тож зайвий смак хіта не робить його іншим товаром
+  const continuesCut = q.truncatedTail != null && found(q.truncatedTail, h.stems, q.truncatedTail);
+  if (continuesCut) {
+    if (!q.flavors.every((f) => h.flavors.includes(f))) return 'flavor-mismatch';
+  } else {
+    if (b.flavored && !a.flavored) return 'flavored';
+    if (!sameList(q.flavors, h.flavors)) return 'flavor-mismatch';
+  }
 
   // В обидва боки: «для смаження» ≠ «Мексиканка»
   const marker = (p: ProductName, m: string) => p.stems.some((s) => s.startsWith(m));

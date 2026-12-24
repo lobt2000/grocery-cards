@@ -110,3 +110,25 @@ test('cache freshness', () => {
   assert.equal(isCacheFresh(at(-1000), now), false);
   assert.equal(isCacheFresh(undefined, now), false);
 });
+
+const CUT = 'Шоколад 110 г Millennium Gold Молочний з цілими';
+const NUT = 'Шоколад 110 г Millennium Gold Молочний з цілими лісовими горіхами к/уп';
+
+test('cut-off receipt name: the hit may carry the flavor that was cut off', () => {
+  assert.equal(scoreProductRelevance(CUT, NUT, { hitBrand: 'Millennium' }).ok, true);
+  assert.equal(
+    catalogHitAcceptable({ queryName: CUT, hitName: NUT, hitBrand: 'Millennium', targetStore: 'atb' }),
+    true,
+  );
+});
+
+test('cut-off receipt name: a hit that does not continue the cut word keeps the flavor mismatch', () => {
+  assert.equal(
+    scoreProductRelevance(CUT, 'Шоколад 110г Millennium Gold молочний із мигдалем').reason,
+    'flavor-mismatch',
+  );
+});
+
+test('full receipt name: plain chocolate still does not match a nut one', () => {
+  assert.equal(scoreProductRelevance('Шоколад 110 г Millennium Gold молочний', NUT).reason, 'flavor-mismatch');
+});

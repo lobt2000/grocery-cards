@@ -150,6 +150,9 @@ const MIGRATIONS: Migration[] = [
     created_at TEXT NOT NULL,
     PRIMARY KEY (source, norm_name)
   );`,
+  // v6: cut-off receipt names now match the catalog product that continues them; cached misses
+  // (kept 24 h) came from the old rule.
+  `DELETE FROM often_buy_cache;`,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {
