@@ -7,7 +7,7 @@
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { collectProductKeys, extractPriceCents } from '../util/match';
 import { atbProductTags } from '../sync/saleMatches/promos';
-import type { PromoTag } from '../sync/saleMatches/types';
+import type { AtbAction, PromoTag } from '../sync/saleMatches/types';
 import { rememberBrand } from '../util/brandLexicon';
 import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
@@ -215,6 +215,33 @@ function zakazCached(path: string, ttlMs: number): Promise<unknown> {
   zakazCache.set(path, { at: Date.now(), data });
   data.catch(() => zakazCache.delete(path));
   return data;
+}
+
+/** Групи акцій АТБ (публічно, без входу): «Суперціна», «−10% з додатком», «з карткою»… */
+export async function fetchAtbPromoActionList(): Promise<{ id: number; title: string }[]> {
+  const data = await zakazJson('promo/actions');
+  if (!Array.isArray(data)) throw new Error('ATB promo/actions unexpected shape');
+  return data
+    .filter(isRow)
+    .map((r) => ({ id: Number(r.id), title: String(r.title ?? '') }))
+    .filter((a) => Number.isFinite(a.id));
+}
+
+/** Одна група з усіма товарами (`page` ігнорується, `limit` працює) і датою завершення. */
+export async function fetchAtbPromoAction(
+  id: number,
+): Promise<{ action: AtbAction; products: Row[] }> {
+  const data = await zakazJson(`promo/actions/${id}?limit=1000`);
+  if (!isRow(data)) throw new Error(`ATB promo/actions/${id} unexpected shape`);
+  return {
+    action: {
+      id,
+      title: String(data.title ?? ''),
+      endDate: typeof data.endDate === 'string' ? data.endDate : null,
+      description: typeof data.description === 'string' ? data.description : null,
+    },
+    products: Array.isArray(data.products) ? data.products.filter(isRow) : [],
+  };
 }
 
 type Subcategory = { id: number; name: string };

@@ -280,6 +280,29 @@ async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<un
   return Array.isArray(data.items) ? data.items : [];
 }
 
+/**
+ * Деталі товару (публічно): `promotionsDetails` з назвами й датами акцій. 404 → null.
+ * `productId` — `externalProductId` з рядка списку.
+ */
+export async function fetchSilpoProductDetail(productId: string): Promise<Record<string, unknown> | null> {
+  const url = `${ECOM_API}/branches/${DEFAULT_BRANCH_ID}/products/${encodeURIComponent(productId)}`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0 (compatible; grocery-cards/1.0)',
+      },
+    },
+    12_000,
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Silpo product ${res.status}`);
+  const data = (await res.json()) as unknown;
+  return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+}
+
 /** EAN/UPC: однакові в обох мережах. Пошук Сільпо за ним віддає рівно цей товар. */
 const BARCODE_RE = /^\d{8,14}$/;
 
