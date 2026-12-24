@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCoalescer, createSerialQueue, singleFlight } from '../../src/util/singleFlight';
+import { createBackoff, createCoalescer, createSerialQueue, singleFlight } from '../../src/util/singleFlight';
 
 test('same key shares one run, then runs again after settling', async () => {
   let calls = 0;
@@ -66,4 +66,16 @@ test('createCoalescer: a failing run does not block the next', async () => {
   await assert.rejects(run());
   await run();
   assert.equal(runs, 2);
+});
+
+test('backoff: a failed key waits out the delay; success clears it', () => {
+  const backoff = createBackoff(10_000);
+  assert.equal(backoff.blocked('a', 0), false);
+  backoff.fail('a', 1_000);
+  assert.equal(backoff.blocked('a', 5_000), true);
+  assert.equal(backoff.blocked('b', 5_000), false);
+  assert.equal(backoff.blocked('a', 11_000), false);
+  backoff.fail('a', 20_000);
+  backoff.ok('a');
+  assert.equal(backoff.blocked('a', 21_000), false);
 });

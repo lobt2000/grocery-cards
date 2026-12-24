@@ -32,15 +32,15 @@ export async function saveItemImages(
   now: Date,
 ): Promise<void> {
   const at = now.toISOString();
-  for (const row of rows) {
+  // 3 parameters a row: one statement per 300 rows, not one per row
+  for (let i = 0; i < rows.length; i += 300) {
+    const chunk = rows.slice(i, i + 300);
     await db.runAsync(
-      `INSERT INTO item_images (norm_name, image_url, checked_at) VALUES (?, ?, ?)
+      `INSERT INTO item_images (norm_name, image_url, checked_at) VALUES ${chunk.map(() => '(?, ?, ?)').join(',')}
        ON CONFLICT(norm_name) DO UPDATE SET
          image_url = COALESCE(excluded.image_url, item_images.image_url),
          checked_at = excluded.checked_at`,
-      row.normName,
-      row.url,
-      at,
+      ...chunk.flatMap((row) => [row.normName, row.url, at]),
     );
   }
 }

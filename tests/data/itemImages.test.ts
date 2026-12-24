@@ -111,3 +111,13 @@ test('preferExact: the first exact picture, another brand only when no exact one
   assert.equal(preferExact([{ url: null }, { url: 'other.jpg', substitute: true }]), 'other.jpg');
   assert.equal(preferExact([{ url: undefined }]), null);
 });
+
+test('many pictures in one save, a repeated name keeps its found picture', async () => {
+  const { db } = await fresh();
+  const rows = Array.from({ length: 320 }, (_, i) => ({ normName: `n${i}`, url: `https://img/${i}.png` }));
+  await saveItemImages(db, [...rows, { normName: 'n0', url: null }], new Date('2026-12-24T00:00:00Z'));
+  const got = await loadItemImages(db, rows.map((r) => r.normName));
+  assert.equal(got.size, 320);
+  assert.equal(got.get('n0')?.url, 'https://img/0.png');
+  assert.equal(got.get('n319')?.url, 'https://img/319.png');
+});

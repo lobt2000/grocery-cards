@@ -39,6 +39,7 @@ import {
   withPricePromos,
   type CatalogVariant,
   type OftenBuyPrice,
+  type PromoSources,
   type SaleMatch,
 } from '../sync/saleMatches';
 
@@ -100,7 +101,12 @@ export function useProposals() {
    * якщо всі товари «часто купую» вже мають ціни.
    */
   const loadOftenPrices = useCallback(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current) {
+      // A scan prices these too: show the cache meanwhile, don't probe the stores twice.
+      const cached = await loadCachedOftenBuyPrices(40).catch(() => []);
+      setOftenPrices((prev) => new Map([...cached.map((p) => [p.normName, p] as const), ...prev]));
+      return;
+    }
     if (pricingRef.current) {
       // Список міг змінитися (зірка) — пройдемо ще раз після поточного запиту.
       pricingAgainRef.current = true;
@@ -174,7 +180,7 @@ export function useProposals() {
    * Перший раз: показати збережений список (якщо скан ще не дав свіжого). Щоразу: якщо
    * список старший за 6 год або його нема — оновити у фоні; список лишається на екрані.
    */
-  const ensureSales = useCallback(() => {
+  const ensureSales = useCallback((): Promise<void> => {
     savedLoad.current ??= (async () => {
       const saved = await loadSavedSaleMatches();
       if (!saved) return;
@@ -184,32 +190,34 @@ export function useProposals() {
       if (builtAtRef.current != null) return;
       setMatches(applyLinks(saved.matches, links));
       markBuilt(saved.builtAt);
-    })();
-    void savedLoad.current.then(() => {
+    })().catch(() => {});
+    // Resolves once the scan (if any) has started, so prices loaded next know about it.
+    return savedLoad.current.then(() => {
       if (shouldAutoRefresh(builtAtRef.current, new Date())) void scanOffers();
     });
   }, [markBuilt, scanOffers]);
 
   // Дати акцій: деталі Сільпо й групи АТБ (кешовані) — до будь-якого нового списку чи цін.
+  // Each source is attached as it arrives: ATB groups (usually cached) don't wait for Silpo.
   useEffect(() => {
     if (!matches.length && !oftenPrices.size) return;
     const id = promoRun.next();
-    void (async () => {
-      try {
-        const [atb, silpo] = await Promise.all([
-          loadAtbPromoIndex(),
-          loadSilpoPromoDetails(silpoPromoTargets(matches, oftenPrices.values())),
-        ]);
-        if (!promoRun.isCurrent(id)) return;
-        // An old cache (store unreachable) may hold dates that already passed: never attach them.
-        const src = dropEndedTags({ atb, silpo }, dayKey(new Date()));
-        // Same objects when nothing changed, so the effect settles after one extra pass.
-        setMatches((prev) => withMatchPromos(prev, src));
-        setOftenPrices((prev) => withPricePromos(prev, src));
-      } catch {
-        // dates are an extra: rows keep their list tags
-      }
-    })();
+    const attach = (src: PromoSources) => {
+      if (!promoRun.isCurrent(id)) return;
+      // An old cache (store unreachable) may hold dates that already passed: never attach them.
+      const live = dropEndedTags(src, dayKey(new Date()));
+      // Same objects when nothing changed, so the effect settles after the extra passes.
+      setMatches((prev) => withMatchPromos(prev, live));
+      setOftenPrices((prev) => withPricePromos(prev, live));
+    };
+    // Dates are an extra: on failure rows keep their list tags.
+    void loadAtbPromoIndex()
+      .then((atb) => attach({ atb, silpo: new Map() }))
+      .catch(() => {});
+    // A newer pass joins requests still running (one per product), so none are wasted.
+    void loadSilpoPromoDetails(silpoPromoTargets(matches, oftenPrices.values()))
+      .then((silpo) => attach({ atb: {}, silpo }))
+      .catch(() => {});
   }, [matches, oftenPrices, promoRun]);
 
   const showToast = useCallback((text: string, onUndo?: () => void) => {
@@ -313,8 +321,8 @@ export function useProposals() {
   useFocusEffect(
     useCallback(() => {
       void loadLocal();
-      void loadOftenPrices();
-      ensureSales();
+      // After the saved list: a stale one starts a scan, which prices «Часто» itself.
+      void ensureSales().then(loadOftenPrices);
     }, [ensureSales, loadLocal, loadOftenPrices]),
   );
 

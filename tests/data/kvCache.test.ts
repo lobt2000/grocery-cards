@@ -2,7 +2,7 @@
 import '../matching/stubExpo';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readKv, readKvMany, writeKv } from '../../src/db/kvCache';
+import { pruneKv, readKv, readKvMany, writeKv, writeKvMany } from '../../src/db/kvCache';
 import { migrate } from '../../src/db/migrations';
 import { parseSavedMatches, shouldAutoRefresh } from '../../src/sync/saleMatches/saved';
 import { openDb } from './sqliteAdapter';
@@ -47,4 +47,27 @@ test('auto refresh: none, old, future → yes; recent → no', () => {
   assert.equal(shouldAutoRefresh('2026-12-24T07:00:00Z', now), false);
   assert.equal(shouldAutoRefresh('2026-12-25T07:00:00Z', now), true);
   assert.equal(shouldAutoRefresh('garbage', now), true);
+});
+
+test('kv: many rows in one write, more than one chunk', async () => {
+  const { db } = await fresh();
+  const at = new Date('2026-12-24T10:00:00Z');
+  const entries = Array.from({ length: 450 }, (_, i): [string, unknown] => [`k${i}`, [i]]);
+  await writeKv(db, 'k0', 'old', at);
+  await writeKvMany(db, entries, at);
+  const many = await readKvMany(db, entries.map(([k]) => k));
+  assert.equal(many.size, 450);
+  assert.deepEqual(many.get('k0')?.value, [0]);
+  assert.deepEqual(many.get('k449')?.value, [449]);
+  await writeKvMany(db, [], at);
+});
+
+test('kv: prune drops only old rows under the prefix', async () => {
+  const { db } = await fresh();
+  await writeKv(db, 'silpo_promo:1', [], new Date('2026-12-01T00:00:00Z'));
+  await writeKv(db, 'silpo_promo:2', [], new Date('2026-12-20T00:00:00Z'));
+  await writeKv(db, 'sale_matches', [], new Date('2026-11-01T00:00:00Z'));
+  await pruneKv(db, 'silpo_promo:', new Date('2026-12-10T00:00:00Z'));
+  const left = await readKvMany(db, ['silpo_promo:1', 'silpo_promo:2', 'sale_matches']);
+  assert.deepEqual([...left.keys()].sort(), ['sale_matches', 'silpo_promo:2']);
 });

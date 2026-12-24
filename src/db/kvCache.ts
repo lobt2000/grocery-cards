@@ -41,11 +41,35 @@ export async function readKvMany(db: SQLiteDatabase, keys: string[]): Promise<Ma
   return out;
 }
 
-export async function writeKv(db: SQLiteDatabase, key: string, value: unknown, now: Date): Promise<void> {
+export function writeKv(db: SQLiteDatabase, key: string, value: unknown, now: Date): Promise<void> {
+  return writeKvMany(db, [[key, value]], now);
+}
+
+/** 3 parameters a row; stays under SQLite's 999 bound parameters. */
+const WRITE_CHUNK = 300;
+
+/** Many rows in one statement per chunk (one transaction each, not one per row). */
+export async function writeKvMany(
+  db: SQLiteDatabase,
+  entries: readonly (readonly [string, unknown])[],
+  now: Date,
+): Promise<void> {
+  const at = now.toISOString();
+  for (let i = 0; i < entries.length; i += WRITE_CHUNK) {
+    const chunk = entries.slice(i, i + WRITE_CHUNK);
+    await db.runAsync(
+      `INSERT OR REPLACE INTO kv_cache (key, json, updated_at) VALUES ${chunk.map(() => '(?, ?, ?)').join(',')}`,
+      ...chunk.flatMap(([key, value]) => [key, JSON.stringify(value), at]),
+    );
+  }
+}
+
+/** Deletes rows whose key starts with `prefix` and that were written before `before`. */
+export async function pruneKv(db: SQLiteDatabase, prefix: string, before: Date): Promise<void> {
   await db.runAsync(
-    'INSERT OR REPLACE INTO kv_cache (key, json, updated_at) VALUES (?, ?, ?)',
-    key,
-    JSON.stringify(value),
-    now.toISOString(),
+    'DELETE FROM kv_cache WHERE substr(key, 1, ?) = ? AND updated_at < ?',
+    prefix.length,
+    prefix,
+    before.toISOString(),
   );
 }

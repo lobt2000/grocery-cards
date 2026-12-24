@@ -2,10 +2,10 @@
 import { fetchAtbPromoAction, fetchAtbPromoActionList } from '../../atb/catalog';
 import { getDb, withWriteLock } from '../../db/database';
 import { dayKey } from '../../db/insightsMath';
-import { readKv, readKvMany, writeKv } from '../../db/kvCache';
+import { pruneKv, readKv, readKvMany, writeKv, writeKvMany } from '../../db/kvCache';
 import { fetchSilpoProductDetail } from '../../silpo/catalog';
 import { mapLimit } from '../../util/mapLimit';
-import { singleFlight } from '../../util/singleFlight';
+import { createBackoff, singleFlight } from '../../util/singleFlight';
 import { buildAtbPromoIndex } from './attachPromos';
 import { isTagEnded, silpoDetailTags } from './promos';
 import type { PromoTag } from './types';
@@ -18,7 +18,13 @@ const ATB_STALE_MS = 7 * 24 * HOUR;
 /** After a failed refresh, don't hit the network again for this long. */
 const ATB_RETRY_MS = 10 * 60_000;
 const SILPO_TTL_MS = 12 * HOUR;
-const silpoKey = (id: string) => `silpo_promo:${id}`;
+const SILPO_PREFIX = 'silpo_promo:';
+const silpoKey = (id: string) => `${SILPO_PREFIX}${id}`;
+/** Rows not refreshed for this long belong to items long off the screen. */
+const SILPO_KEEP_MS = 14 * 24 * HOUR;
+/** A product whose detail failed is not asked again for this long (each pass would retry it). */
+const silpoBackoff = createBackoff(10 * 60_000);
+let silpoPruned = false;
 
 type AtbIndex = Record<string, PromoTag[]>;
 
@@ -100,19 +106,30 @@ export async function loadSilpoPromoDetails(
     if (!fresh) need.push(id);
   }
   const fetched: [string, PromoTag[]][] = [];
-  await mapLimit(need, 4, async (id) => {
-    try {
-      const detail = await fetchSilpoProductDetail(id);
-      const tags = detail ? silpoDetailTags(detail) : [];
-      out.set(id, tags);
-      fetched.push([id, tags]);
-    } catch {
-      // keep the cached (stale) tags, if any
-    }
-  });
-  if (db && fetched.length) {
+  const nowMs = now.getTime();
+  await mapLimit(
+    need.filter((id) => !silpoBackoff.blocked(id, nowMs)),
+    4,
+    async (id) => {
+      try {
+        // Overlapping passes (new list, new prices) share one request per product
+        const detail = await singleFlight(`silpo-promo:${id}`, () => fetchSilpoProductDetail(id));
+        const tags = detail ? silpoDetailTags(detail) : [];
+        silpoBackoff.ok(id);
+        out.set(id, tags);
+        fetched.push([id, tags]);
+      } catch {
+        // keep the cached (stale) tags, if any
+        silpoBackoff.fail(id, nowMs);
+      }
+    },
+  );
+  if (db && (fetched.length || !silpoPruned)) {
+    const prune = !silpoPruned;
+    silpoPruned = true;
     await withWriteLock(async () => {
-      for (const [id, tags] of fetched) await writeKv(db, silpoKey(id), tags, now);
+      if (fetched.length) await writeKvMany(db, fetched, now);
+      if (prune) await pruneKv(db, SILPO_PREFIX, new Date(nowMs - SILPO_KEEP_MS));
     }).catch(() => {});
   }
   return out;

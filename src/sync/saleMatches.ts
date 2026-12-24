@@ -5,6 +5,7 @@ export {
   silpoPromoTargets,
   withMatchPromos,
   withPricePromos,
+  type PromoSources,
 } from './saleMatches/attachPromos';
 export { loadAtbPromoIndex, loadSilpoPromoDetails } from './saleMatches/promoSources';
 export { loadSavedSaleMatches, shouldAutoRefresh } from './saleMatches/saved';

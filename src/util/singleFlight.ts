@@ -49,3 +49,17 @@ export function createCoalescer(fn: () => Promise<void>): () => Promise<void> {
     return trailing;
   };
 }
+
+/** Keys that failed recently: `blocked` until `ms` after the last `fail`; `ok` clears it. */
+export function createBackoff(ms: number) {
+  const until = new Map<string, number>();
+  return {
+    blocked: (key: string, now: number) => (until.get(key) ?? 0) > now,
+    fail: (key: string, now: number) => {
+      until.set(key, now + ms);
+    },
+    ok: (key: string) => {
+      until.delete(key);
+    },
+  };
+}

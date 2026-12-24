@@ -118,7 +118,7 @@ export function ProposalsScreen() {
     if (!linkedTab) return;
     if (linkedTab === 'often') void loadOftenPrices();
     // Notification tap (often a cold start): show the saved list, refresh it if stale.
-    if (linkedTab === 'sales') ensureSales();
+    if (linkedTab === 'sales') void ensureSales();
     router.setParams({ tab: undefined });
   }, [linkedTab, ensureSales, loadOftenPrices]);
 
