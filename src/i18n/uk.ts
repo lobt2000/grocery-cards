@@ -189,6 +189,8 @@ export const t = {
     unbookmark: 'Зняти з топу',
     removeFromOften: 'Прибрати з Часто купую',
     removed: 'Прибрано з «Часто купую»',
+    partial: (stores: string) => `Не вдалося оновити ${stores} — акції можуть бути неповні`,
+    scanFailed: (m: string) => `Не вдалося оновити: ${m}`,
     starred: 'в Часто',
     bookmarked: 'в топі',
     tabOften: (n: number) => `Часто купую (${n})`,

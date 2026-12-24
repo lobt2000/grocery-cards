@@ -25,11 +25,20 @@ import { runSaleNotifyCycle } from '../notifications/runner';
 import {
   buildSaleMatches,
   fillOftenBuyPrices,
+  loadAtbPromoIndex,
   loadCachedOftenBuyPrices,
+  loadSavedSaleMatches,
+  loadSilpoPromoDetails,
+  shouldAutoRefresh,
+  silpoPromoTargets,
+  withMatchPromos,
+  withPricePromos,
   type CatalogVariant,
   type OftenBuyPrice,
   type SaleMatch,
 } from '../sync/saleMatches';
+
+const errorText = (e: unknown) => t.proposals.scanFailed(e instanceof Error ? e.message : String(e));
 
 export function useProposals() {
   const [matches, setMatches] = useState<SaleMatch[]>([]);
@@ -44,6 +53,8 @@ export function useProposals() {
   const [msg, setMsg] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<ReadonlyMap<string, Verdict>>(new Map());
   const [toast, setToast] = useState<ToastState | null>(null);
+  /** Коли зібрано показаний список акцій (ISO); null — ще не було. */
+  const [builtAt, setBuiltAt] = useState<string | null>(null);
 
   // Refs, а не state: перевірки мають бачити актуальне значення без ре-рендера.
   const busyRef = useRef(false);
@@ -54,6 +65,15 @@ export function useProposals() {
   const toastId = useRef(0);
   const [priceRun] = useState(createGeneration);
   const [topRun] = useState(createGeneration);
+  const [promoRun] = useState(createGeneration);
+  const builtAtRef = useRef<string | null>(null);
+  /** Читання збереженого списку — один раз за життя хука. */
+  const savedLoad = useRef<Promise<void> | null>(null);
+
+  const markBuilt = useCallback((at: string) => {
+    builtAtRef.current = at;
+    setBuiltAt(at);
+  }, []);
 
   const applyPrices = useCallback((rows: OftenBuyPrice[]) => {
     const found = rows.some((p) => p.silpoVariants.length || p.atbVariants.length);
@@ -103,7 +123,7 @@ export function useProposals() {
         applyPrices(rows);
       } while (pricingAgainRef.current && priceRun.isCurrent(id));
     } catch (e) {
-      if (priceRun.isCurrent(id)) setMsg(e instanceof Error ? e.message : String(e));
+      if (priceRun.isCurrent(id)) setMsg(errorText(e));
     } finally {
       if (priceRun.isCurrent(id)) {
         pricingRef.current = false;
@@ -132,15 +152,57 @@ export function useProposals() {
       setMatches(result.matches);
       setPicks(new Map());
       applyPrices(result.oftenBuyPrices);
-      setMsg(result.note);
+      markBuilt(new Date().toISOString());
+      setMsg(
+        result.failedStores.length
+          ? t.proposals.partial(result.failedStores.map((s) => t.stores[s]).join(', '))
+          : null,
+      );
       await loadLocal();
     } catch (e) {
-      if (priceRun.isCurrent(id)) setMsg(e instanceof Error ? e.message : String(e));
+      if (priceRun.isCurrent(id)) setMsg(errorText(e));
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [applyPrices, loadLocal, priceRun]);
+  }, [applyPrices, loadLocal, markBuilt, priceRun]);
+
+  /**
+   * Перший раз: показати збережений список (якщо скан ще не дав свіжого). Щоразу: якщо
+   * список старший за 6 год або його нема — оновити у фоні; список лишається на екрані.
+   */
+  const ensureSales = useCallback(() => {
+    savedLoad.current ??= loadSavedSaleMatches().then((saved) => {
+      if (saved && builtAtRef.current == null) {
+        setMatches(saved.matches);
+        markBuilt(saved.builtAt);
+      }
+    });
+    void savedLoad.current.then(() => {
+      if (shouldAutoRefresh(builtAtRef.current, new Date())) void scanOffers();
+    });
+  }, [markBuilt, scanOffers]);
+
+  // Дати акцій: деталі Сільпо й групи АТБ (кешовані) — до будь-якого нового списку чи цін.
+  useEffect(() => {
+    if (!matches.length && !oftenPrices.size) return;
+    const id = promoRun.next();
+    void (async () => {
+      try {
+        const [atb, silpo] = await Promise.all([
+          loadAtbPromoIndex(),
+          loadSilpoPromoDetails(silpoPromoTargets(matches, oftenPrices.values())),
+        ]);
+        if (!promoRun.isCurrent(id)) return;
+        const src = { atb, silpo };
+        // Same objects when nothing changed, so the effect settles after one extra pass.
+        setMatches((prev) => withMatchPromos(prev, src));
+        setOftenPrices((prev) => withPricePromos(prev, src));
+      } catch {
+        // dates are an extra: rows keep their list tags
+      }
+    })();
+  }, [matches, oftenPrices, promoRun]);
 
   const showToast = useCallback((text: string, onUndo?: () => void) => {
     setToast({ id: ++toastId.current, text, onUndo });
@@ -244,15 +306,17 @@ export function useProposals() {
     useCallback(() => {
       void loadLocal();
       void loadOftenPrices();
-    }, [loadLocal, loadOftenPrices]),
+      ensureSales();
+    }, [ensureSales, loadLocal, loadOftenPrices]),
   );
 
   useEffect(
     () => () => {
       priceRun.next();
       topRun.next();
+      promoRun.next();
     },
-    [priceRun, topRun],
+    [priceRun, promoRun, topRun],
   );
 
   return {
@@ -275,6 +339,8 @@ export function useProposals() {
     showToast,
     onVerdict,
     scanOffers,
+    ensureSales,
+    builtAt,
     loadOftenPrices,
   };
 }

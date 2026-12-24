@@ -68,6 +68,7 @@ export function ProposalsScreen() {
     showToast,
     onVerdict,
     scanOffers,
+    ensureSales,
     loadOftenPrices,
   } = useProposals();
   const priceAlerts = usePriceAlerts(showToast);
@@ -95,12 +96,10 @@ export function ProposalsScreen() {
   useEffect(() => {
     if (!linkedTab) return;
     if (linkedTab === 'often') void loadOftenPrices();
-    // Notification tap (often a cold start): matches live only in memory, so scan instead of
-    // showing an empty "Акції" list under an "N items on sale" notification.
-    if (linkedTab === 'sales' && matches.length === 0) void scanOffers();
+    // Notification tap (often a cold start): show the saved list, refresh it if stale.
+    if (linkedTab === 'sales') ensureSales();
     router.setParams({ tab: undefined });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per link, not per match change
-  }, [linkedTab, loadOftenPrices]);
+  }, [linkedTab, ensureSales, loadOftenPrices]);
 
   const visible = useMemo(() => visibleSales(matches, overrides), [matches, overrides]);
   const sales = useMemo(
