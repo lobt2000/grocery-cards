@@ -49,8 +49,11 @@ Headers: `testzonetoken`, `Shop-ID: 1679`, `User-Agent: okhttp/4.12.0` (no `Auth
   «Акція 7 днів» (catalog 388, non-food — the app ignores it), …
 - `GET promo/actions/{id}?limit=1000` — one group with all its products. **`limit` works, `page` is
   ignored.** Has `endDate` as `DD.MM.YYYY 00:00:00` and an HTML `description` with the period
-  («з 24.12.2026 по 30.12.2026»). The two sometimes disagree; the app uses the description's period
-  unless it is unparsable or already over, then falls back to `endDate`.
+  («з 24.12.2026 по 30.12.2026», «з 23 до 29 грудня 2026 року включно»). `endDate` is usually the
+  last day (29.12 for «з 23 до 29 грудня»), but not always: «Pepsi» had `endDate` 27.12 for «з 25.12
+  по 26.12», and «з Карткою АТБ» kept an old period (02.12–08.12) in its description. Many groups
+  have no dates in the description. The app uses the description's period unless it is unparsable
+  or already over, then treats `endDate` as the last day (at worst one extra day shown).
 - Product rows: `productCode`, `cardPrice` (price with the ATB card), `isOnlineOnly`, `discountText`,
   `actionLabelList`. `GET product/{productCode}` also works.
 - Multisearch `offer_type` is always `["mobile"]` — not a sale signal.
