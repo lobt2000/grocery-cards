@@ -70,3 +70,26 @@ test('sale side from an offer of another product takes the offer tags', () => {
   assert.deepEqual(row?.silpoPromos, [tag('silpo:melkoopt')]);
   assert.equal(row?.silpoProductId, '777');
 });
+
+test('an offer of the same product shows the catalog name, not the offer wording', () => {
+  // Silpo personal offers are titled «за мінеральну воду «Моршинська»™»
+  const offer: Offer = {
+    store: 'silpo',
+    title: 'за молоко «Ферма»™',
+    productKeys: ['922210'],
+    priceCents: 4000,
+    oldPriceCents: 5000,
+    onSale: true,
+    byWeight: false,
+    pricePerKgCents: null,
+    oldPricePerKgCents: null,
+    productId: '922210',
+    promos: [],
+  };
+  const best = { offer, score: 80, by: 'id' as const, confidence: 1, confirmed: true };
+  const row = buildSaleRow(item, { silpo: best, atb: null }, { silpo: hit() });
+  assert.equal(row?.silpoOffer, 'Молоко Ферма 2,5% 900г');
+  // The saved ✓ / ✗ stays attached: the key still comes from the offer
+  const alone = buildSaleRow(item, { silpo: best, atb: null }, {});
+  assert.equal(row?.silpoExternalKey, alone?.silpoExternalKey);
+});

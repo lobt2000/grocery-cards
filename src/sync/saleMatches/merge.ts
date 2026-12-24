@@ -65,7 +65,8 @@ export function mergeSide(
     // Той самий ваговий товар: каталожна ₴/кг надійніша за вітринну ₴/100 г
     const c = listed?.perKg ? { ...listed, old: listed.old ?? own.old } : own;
     return {
-      title: offer.title,
+      // Персональні пропозиції Сільпо названі «за мінеральну воду …»: назва каталогу зрозуміліша
+      title: same && hit ? hit.name : offer.title,
       priceCents: c.price,
       oldPriceCents: c.old,
       onSale: offerOnSale || Boolean(same && hit?.onSale) || hasSalePrice(c.price, c.old),
