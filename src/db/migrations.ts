@@ -159,6 +159,12 @@ const MIGRATIONS: Migration[] = [
     json TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );`,
+  // v8: one picture per purchased item (null image_url = looked up, none found).
+  `CREATE TABLE IF NOT EXISTS item_images (
+    norm_name TEXT PRIMARY KEY NOT NULL,
+    image_url TEXT,
+    checked_at TEXT NOT NULL
+  );`,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {

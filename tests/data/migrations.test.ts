@@ -6,7 +6,7 @@ import { migrate } from '../../src/db/migrations';
 import { openDb } from './sqliteAdapter';
 
 /** Latest schema version (bump with each new migration). */
-const LATEST = 7;
+const LATEST = 8;
 
 const version = (raw: DatabaseSync) =>
   (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;

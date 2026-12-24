@@ -4,6 +4,7 @@ import { getDb, withWriteLock } from '../../db/database';
 import { dayKey } from '../../db/insightsMath';
 import { readKv, readKvMany, writeKv } from '../../db/kvCache';
 import { fetchSilpoProductDetail } from '../../silpo/catalog';
+import { mapLimit } from '../../util/mapLimit';
 import { singleFlight } from '../../util/singleFlight';
 import { buildAtbPromoIndex } from './attachPromos';
 import { isTagEnded, silpoDetailTags } from './promos';
@@ -20,15 +21,6 @@ const SILPO_TTL_MS = 12 * HOUR;
 const silpoKey = (id: string) => `silpo_promo:${id}`;
 
 type AtbIndex = Record<string, PromoTag[]>;
-
-async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>) {
-  const queue = [...items];
-  await Promise.all(
-    Array.from({ length: Math.min(limit, queue.length) }, async () => {
-      for (let item = queue.shift(); item !== undefined; item = queue.shift()) await fn(item);
-    }),
-  );
-}
 
 const ageOf = (updatedAt: string, now: Date) => now.getTime() - Date.parse(updatedAt);
 const within = (age: number, ttl: number) => age >= 0 && age < ttl;

@@ -2,6 +2,7 @@
 import { isJunkItemName, listOftenBuyItems } from '../../db/frequency';
 import { isCacheFresh, pruneOftenBuyCache, STALE_LIMIT_MS } from '../../db/oftenBuyCache';
 import { hasSalePrice } from '../../util/match';
+import { imagesFromCatalog, recordItemImages } from '../itemImages';
 import { addRanked, loadLinks, probeCatalogs, readCache, type CatalogResults } from './catalogProbe';
 import { comparable } from './merge';
 import { pickBestShop, quoteOf } from './price';
@@ -86,6 +87,7 @@ export async function fillOftenBuyPrices(limit = 40): Promise<OftenBuyPrice[]> {
   const items = await oftenBuyItems(limit);
   if (!items.length) return [];
   const catalog = await probeCatalogs(items, await loadLinks(items));
+  void recordItemImages(imagesFromCatalog(catalog));
   try {
     await pruneOftenBuyCache(items.map((i) => i.norm_name));
   } catch {

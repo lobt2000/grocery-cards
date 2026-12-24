@@ -4,6 +4,7 @@ import {
   listOftenBuyItems,
   rebuildItemStats,
 } from '../../db/frequency';
+import { imagesFromCatalog, recordItemImages } from '../itemImages';
 import { loadLinks, probeCatalogs } from './catalogProbe';
 import { buildSaleRow } from './merge';
 import { buildOfferIndex, matchOffers } from './offerMatch';
@@ -63,6 +64,8 @@ export async function buildSaleMatches(): Promise<{
   const matches = [...matchByNorm.values()].sort(
     (a, b) => b.score - a.score || b.receiptCount - a.receiptCount,
   );
+
+  void recordItemImages(imagesFromCatalog(catalog, matches));
 
   const oftenBuyPrices = buildOftenBuyPriceRows(often, catalog, matchByNorm);
   // Only a complete run replaces the saved list: a store that failed would be missing from it.
