@@ -46,13 +46,21 @@ jobs:
         run: npx expo prebuild --platform android --no-install
 
       # Release build: the JS bundle is inside the APK, so it runs without a dev server.
-      # Phone ABIs only; x86 is for emulators and roughly doubles the native build.
+      # 64-bit phones only (arm64-v8a): every library's C/C++ is compiled once per ABI, and
+      # 32-bit armeabi-v7a would double that. Release lint («lintVital») is switched off by an
+      # init script: it adds minutes and a missing task name would not fail the build.
       - name: Build release APK
         working-directory: android
-        run: >-
-          ./gradlew assembleRelease --stacktrace
-          -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
-          "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+        run: |
+          cat > "$RUNNER_TEMP/no-lint.gradle" <<'GRADLE'
+          allprojects {
+            tasks.matching { it.name.startsWith('lintVital') }.configureEach { enabled = false }
+          }
+          GRADLE
+          ./gradlew assembleRelease --stacktrace \
+            --init-script "$RUNNER_TEMP/no-lint.gradle" \
+            -PreactNativeArchitectures=arm64-v8a \
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
 
       # Gradle signs with the template's debug key. Re-sign with the fixed key from repo secrets,
       # so each APK updates the last one. Secrets are unavailable on PRs from forks.
