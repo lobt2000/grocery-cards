@@ -6,6 +6,8 @@ import {
   extractPriceCents,
   isPlausibleShelfPriceCents,
 } from '../util/match';
+import { silpoListTags } from '../sync/saleMatches/promos';
+import type { PromoTag } from '../sync/saleMatches/types';
 import { rememberBrand } from '../util/brandLexicon';
 import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
@@ -41,6 +43,10 @@ export type SilpoCatalogHit = {
   /** Каталожна ціна була за 100 г (потрібно ×10 до кг). */
   pricedPer100g: boolean;
   shelfPer100gCents: number | null;
+  /** `externalProductId` — ключ деталей товару (дати акцій). */
+  productId: string | null;
+  /** Акції з рядка списку (без дат). */
+  promos: PromoTag[];
 };
 
 /** Kept for existing callers; the context cache is shared with order sync. */
@@ -216,6 +222,8 @@ function mapProduct(row: unknown): SilpoCatalogHit | null {
     oldPricePerKgCents: toPricePerKgCents(old, pack),
     pricedPer100g: pack.unit === 'per_100g',
     shelfPer100gCents: shelfFromDisplay ?? toPricePer100gCents(now, pack),
+    productId: o.externalProductId != null ? String(o.externalProductId) : null,
+    promos: silpoListTags(o),
   };
 }
 

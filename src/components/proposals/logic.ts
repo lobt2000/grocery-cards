@@ -1,5 +1,11 @@
 /** Чиста логіка екрана «Пропозиції»: без react-native / expo, покрита тестами. */
-import type { CatalogVariant, OftenBuyPrice, SaleMatch, StoreId } from '../../sync/saleMatches/types';
+import type {
+  CatalogVariant,
+  OftenBuyPrice,
+  PromoTag,
+  SaleMatch,
+  StoreId,
+} from '../../sync/saleMatches/types';
 import { compareOftenBuy } from '../../util/oftenBuyScore';
 
 export type Verdict = 'confirmed' | 'rejected' | null;
@@ -75,6 +81,8 @@ function withoutSide(m: SaleMatch, store: StoreId): SaleMatch {
     [`${store}UnitLabel`]: null,
     [`${store}ExternalKey`]: null,
     [`${store}Confidence`]: null,
+    [`${store}Promos`]: [],
+    [`${store}ProductId`]: null,
   };
 }
 
@@ -163,6 +171,8 @@ function withVariant(m: SaleMatch, store: StoreId, v: CatalogVariant): SaleMatch
     [`${store}Confidence`]: v.confidence ?? null,
     [`${store}Confirmed`]: Boolean(v.confirmed),
     [`${store}Substitute`]: Boolean(v.substitute),
+    [`${store}Promos`]: v.promos ?? [],
+    [`${store}ProductId`]: v.productId ?? null,
   };
 }
 
@@ -200,6 +210,9 @@ export type Slot = {
   confidence: number | null;
   substitute: boolean;
   verdict: Verdict;
+  /** Акції показаного товару. */
+  promos: PromoTag[];
+  productId: string | null;
   /** Для шторки; вибір пропонуємо за `canChoose`. */
   alternatives: CatalogVariant[];
 };
@@ -247,6 +260,8 @@ export function oftenSlot(
       confidence: null,
       substitute: false,
       verdict: null,
+      promos: [],
+      productId: null,
       alternatives,
     };
   }
@@ -262,6 +277,8 @@ export function oftenSlot(
     confidence: shown.confidence ?? null,
     substitute: Boolean(shown.substitute),
     verdict: effectiveVerdict(overrides, itemNorm, store, shown.externalKey, shown.confirmed),
+    promos: shown.promos ?? [],
+    productId: shown.productId ?? null,
     alternatives,
   };
 }

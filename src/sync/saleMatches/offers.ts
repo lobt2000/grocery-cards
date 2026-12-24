@@ -64,6 +64,8 @@ export async function fetchOffers(): Promise<{
           byWeight: p.byWeight,
           pricePerKgCents: p.pricePerKgCents,
           oldPricePerKgCents: p.oldPricePerKgCents,
+          productId: p.productId,
+          promos: p.promos,
         });
       }
       notes.push(`Silpo promo products ${products.length}`);

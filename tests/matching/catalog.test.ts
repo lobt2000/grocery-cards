@@ -132,3 +132,24 @@ test('cut-off receipt name: a hit that does not continue the cut word keeps the 
 test('full receipt name: plain chocolate still does not match a nut one', () => {
   assert.equal(scoreProductRelevance('Шоколад 110 г Millennium Gold молочний', NUT).reason, 'flavor-mismatch');
 });
+
+test('silpo hit carries product id and promo tags', async () => {
+  const row = {
+    title: 'Шоколад молочний Milka вишня та крем',
+    price: 59.99,
+    oldPrice: 99,
+    ratio: 'шт',
+    displayRatio: '90г',
+    externalProductId: 922210,
+    promotions: [{ id: 'only_online', type: 'promo' }],
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ items: [row] }));
+  try {
+    const [hit] = await searchSilpoEcom('Шоколад молочний Milka вишня та крем');
+    assert.equal(hit.productId, '922210');
+    assert.deepEqual(hit.promos?.map((t) => t.key), ['silpo:only_online']);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

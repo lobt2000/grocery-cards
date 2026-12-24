@@ -6,6 +6,8 @@
  */
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { collectProductKeys, extractPriceCents } from '../util/match';
+import { atbProductTags } from '../sync/saleMatches/promos';
+import type { PromoTag } from '../sync/saleMatches/types';
 import { rememberBrand } from '../util/brandLexicon';
 import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
@@ -46,6 +48,10 @@ export type AtbCatalogHit = {
   oldPricePerKgCents: number | null;
   pricedPer100g: boolean;
   shelfPer100gCents: number | null;
+  /** Код товару АТБ (той самий у multisearch і zakaz). */
+  productId: string | null;
+  /** Ціна з карткою / лише онлайн (лише в рядках zakaz). */
+  promos: PromoTag[];
 };
 
 type Row = Record<string, unknown>;
@@ -113,12 +119,13 @@ function toHit(o: Row): AtbCatalogHit | null {
   const oldPriceCents = extractPriceCents({ price: o.oldprice ?? o.old_price ?? o.oldPrice });
   const byWeight = isByWeight(o);
   const pack = parsePackInfo(name, { byWeightHint: byWeight, store: 'atb' });
+  const keys = productKeys(o);
   return {
     name,
     brand,
     priceCents,
     oldPriceCents,
-    productKeys: productKeys(o),
+    productKeys: keys,
     onSale: oldPriceCents != null && priceCents != null && priceCents < oldPriceCents,
     imageUrl: pickImage(o),
     byWeight,
@@ -127,6 +134,8 @@ function toHit(o: Row): AtbCatalogHit | null {
     oldPricePerKgCents: toPricePerKgCents(oldPriceCents, pack),
     pricedPer100g: pack.unit === 'per_100g',
     shelfPer100gCents: toPricePer100gCents(priceCents, pack),
+    productId: keys[0] ?? null,
+    promos: atbProductTags(o),
   };
 }
 

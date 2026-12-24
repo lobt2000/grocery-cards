@@ -67,6 +67,12 @@ export type SaleMatch = {
   /** До 6 прийнятних варіантів (найкращі спершу, включно з показаним); вибір є, коли їх ≥ 2. */
   silpoAlternatives?: CatalogVariant[];
   atbAlternatives?: CatalogVariant[];
+  /** Акції показаного товару: де діють і до коли. */
+  silpoPromos?: PromoTag[];
+  atbPromos?: PromoTag[];
+  /** Id товару в магазині (Сільпо externalProductId, АТБ productCode) — для деталей акцій. */
+  silpoProductId?: string | null;
+  atbProductId?: string | null;
 };
 
 /** Один варіант з каталогу (упаковка / бренд / вагове). */
@@ -90,6 +96,9 @@ export type CatalogVariant = {
   confirmed?: boolean;
   /** Інший бренд замість private label з чека. */
   substitute?: boolean;
+  /** Id товару в магазині (Сільпо externalProductId, АТБ productCode). */
+  productId?: string | null;
+  promos?: PromoTag[];
 };
 
 export type OftenBuyPrice = {
@@ -119,6 +128,8 @@ export type Offer = {
   byWeight: boolean;
   pricePerKgCents: number | null;
   oldPricePerKgCents: number | null;
+  productId?: string | null;
+  promos?: PromoTag[];
 };
 
 export type CatalogHit = CatalogVariant & { productKeys: string[] };

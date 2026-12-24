@@ -47,6 +47,8 @@ export const SaleCard = memo(function SaleCard({
         confidence: match[`${store}Confidence`] ?? null,
         substitute: Boolean(match[`${store}Substitute`]),
         verdict,
+        promos: match[`${store}Promos`] ?? [],
+        productId: match[`${store}ProductId`] ?? null,
       }}
       canPick={
         Boolean(match.itemNorm) &&

@@ -178,3 +178,36 @@ test('search matches every word, ignoring case and apostrophes', () => {
   assert.equal(filterItems(items, "м'ясо")[0], items[1]);
   assert.equal(filterItems(items, 'хліб').length, 0);
 });
+
+const onlineTag = {
+  key: 'silpo:only_online',
+  label: 'Тільки онлайн',
+  where: 'online' as const,
+  startDate: null,
+  endDate: null,
+  note: null,
+};
+
+test('picked variant brings its promo tags and product id to the sale row', () => {
+  const v = variant('s2', { priceCents: 3500, promos: [onlineTag], productId: '922210' });
+  const out = applyPicks(match(), new Map([[pickKey('молоко', 'silpo'), v]]), new Map());
+  assert.deepEqual(out.silpoPromos, [onlineTag]);
+  assert.equal(out.silpoProductId, '922210');
+});
+
+test('rejected side drops its promo tags and product id', () => {
+  const m = match({ silpoPromos: [onlineTag], silpoProductId: '922210' });
+  const [row] = visibleSales([m], overridesOf([verdictKey('молоко', 'silpo', 's1'), 'rejected']));
+  assert.deepEqual(row.silpoPromos, []);
+  assert.equal(row.silpoProductId, null);
+});
+
+test('often slot shows the variant promo tags; bare price has none', () => {
+  const v = variant('s1', { priceCents: 4000, promos: [onlineTag], productId: '922210' });
+  const slot = oftenSlot('молоко', price({ silpoVariants: [v], silpoPriceCents: 4000 }), 'silpo', new Map(), new Map());
+  assert.deepEqual(slot.promos, [onlineTag]);
+  assert.equal(slot.productId, '922210');
+  const bare = oftenSlot('молоко', price({ silpoPriceCents: 4000 }), 'silpo', new Map(), new Map());
+  assert.deepEqual(bare.promos, []);
+  assert.equal(bare.productId, null);
+});

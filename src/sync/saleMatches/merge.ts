@@ -2,10 +2,11 @@
 import { normalizeItemName } from '../../db/frequency';
 import { hasSalePrice, isPlausibleShelfPriceCents } from '../../util/match';
 import { externalKeyOf } from './links';
+import { mergeTags } from './promos';
 import type { Best } from './offerMatch';
 import { pickBestShop, quoteOf, type Quote } from './price';
 import { toAlternatives } from './rank';
-import type { CatalogHit, Offer, SaleMatch } from './types';
+import type { CatalogHit, Offer, PromoTag, SaleMatch } from './types';
 
 type Side = {
   title: string | null;
@@ -19,6 +20,8 @@ type Side = {
   confirmed: boolean;
   confidence: number | null;
   substitute: boolean;
+  promos: PromoTag[];
+  productId: string | null;
 };
 
 /** Ціна в порівняльній одиниці: вагове — ₴/кг. */
@@ -73,6 +76,8 @@ export function mergeSide(
       confirmed: best.confirmed || Boolean(same && hit?.confirmed),
       confidence: best.confidence,
       substitute: false,
+      promos: same ? mergeTags(offer.promos, hit?.promos) : (offer.promos ?? []),
+      productId: (same ? hit?.productId : null) ?? offer.productId ?? null,
     };
   }
 
@@ -97,6 +102,8 @@ export function mergeSide(
         : null,
     confirmed: fromHit ? Boolean(fromHit.confirmed) : Boolean(best?.confirmed),
     confidence: fromHit ? (fromHit.confidence ?? null) : (best?.confidence ?? null),
+    promos: hit?.promos ?? [],
+    productId: hit?.productId ?? null,
   };
 }
 
@@ -160,5 +167,9 @@ export function buildSaleRow(
     atbSubstitute: atb.substitute,
     silpoAlternatives: toAlternatives(alternatives.silpo),
     atbAlternatives: toAlternatives(alternatives.atb),
+    silpoPromos: silpo.promos,
+    atbPromos: atb.promos,
+    silpoProductId: silpo.productId,
+    atbProductId: atb.productId,
   };
 }
