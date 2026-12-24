@@ -118,12 +118,27 @@ function covered(needles: string[], hay: string[], tail: string | null = null): 
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** Бренд стоїть у назві підряд; злите й розділене однакові («KitKat» = «Kit Kat»). */
+function namesBrand(p: ProductName, brand: string): boolean {
+  const want = brand.replace(/ /g, '');
+  return p.stems.some((_, i) => {
+    let joined = '';
+    for (let j = i; j < p.stems.length && joined.length < want.length; j++) joined += p.stems[j];
+    return joined === want;
+  });
+}
+
+/** Той самий бренд, або виробник і лінійка в одній назві: «Nestle Kit Kat» з брендом «KitKat». */
+function brandsAgree(q: ProductName, qb: string, h: ProductName, hb: string): boolean {
+  return brandsCompatible(qb, hb) || namesBrand(h, qb) || namesBrand(q, hb);
+}
+
 /** Причина несумісності або null, якщо це може бути той самий товар. */
 export function incompatibility(q: ProductName, h: ProductName, opts?: { ignoreBrand?: boolean }): string | null {
   const ignoreBrand = Boolean(opts?.ignoreBrand);
   const qb = q.brand ?? lexiconBrand(q);
   const hb = h.brand ?? lexiconBrand(h);
-  const sameBrand = !ignoreBrand && qb != null && hb != null && brandsCompatible(qb, hb);
+  const sameBrand = !ignoreBrand && qb != null && hb != null && brandsAgree(q, qb, h, hb);
 
   if (q.type && h.type && q.type !== h.type) return 'type-mismatch';
   if (q.meat && (q.type || h.type) && q.meat !== h.meat && (h.meat != null || h.type !== 'eggs')) {
@@ -172,8 +187,8 @@ export function incompatibility(q: ProductName, h: ProductName, opts?: { ignoreB
   }
 
   if (!ignoreBrand) {
-    if (qb && hb && !brandsCompatible(qb, hb)) return 'brand-mismatch';
-    if (qb && STRICT_BRANDS.has(qb) && !(hb && brandsCompatible(qb, hb))) return 'brand-missing';
+    if (qb && hb && !brandsAgree(q, qb, h, hb)) return 'brand-mismatch';
+    if (qb && STRICT_BRANDS.has(qb) && !(hb && brandsAgree(q, qb, h, hb))) return 'brand-missing';
   }
 
   // Тип визначає голова назви: слово «молоко» в «тістечках зі згущеним молоком» не рахується

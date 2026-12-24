@@ -124,6 +124,21 @@ test('brand lexicon: a brand seen in a catalog is recognised in a receipt name',
   clearBrandLexicon();
 });
 
+test('brand lexicon: maker and product line in one name are one brand («Nestle Kit Kat»)', () => {
+  clearBrandLexicon();
+  rememberBrand('Nestle');
+  rememberBrand('Kit Kat');
+  const receipt = parseProductName('Батончик 64 г Nestle Kit Kat Chunky King Size м/');
+  for (const brand of ['Nestle', 'KitKat', 'Kit Kat']) {
+    const hit = parseProductName('Батончик 64 г Nestle Kit Kat Chunky King Size', brand);
+    assert.equal(incompatibility(receipt, hit), null, `ATB brand field «${brand}»`);
+  }
+  // Another maker is still another brand
+  const twix = parseProductName('Батончик 64 г Mars Twix Chunky King Size', 'Mars');
+  assert.equal(incompatibility(receipt, twix), 'brand-mismatch');
+  clearBrandLexicon();
+});
+
 test('silpo: pack size comes from displayRatio, not for weighted goods', () => {
   assert.equal(withPackSize('Молоко «Ферма» 2,5%', { ratio: 'шт', displayRatio: '900г' }), 'Молоко «Ферма» 2,5% 900г');
   assert.equal(withPackSize('Банан', { ratio: 'кг', displayRatio: '100г' }), 'Банан');
