@@ -6,6 +6,7 @@ import type {
   SaleMatch,
   StoreId,
 } from '../../sync/saleMatches/types';
+import { allDatedTagsEnded, isOnlineOnly } from '../../sync/saleMatches/promos';
 import { compareOftenBuy } from '../../util/oftenBuyScore';
 
 export type Verdict = 'confirmed' | 'rejected' | null;
@@ -58,11 +59,12 @@ export function saveLine(m: SaleMatch): string | null {
   const last = m.lastPriceCents;
   if (last == null) return null;
   const candidates: { shop: string; price: number }[] = [];
+  const online = (store: StoreId) => (isOnlineOnly(m[`${store}Promos`]) ? ' (лише онлайн)' : '');
   if (m.silpoOnSale && m.silpoPriceCents != null) {
-    candidates.push({ shop: 'Сільпо', price: m.silpoPriceCents });
+    candidates.push({ shop: `Сільпо${online('silpo')}`, price: m.silpoPriceCents });
   }
   if (m.atbOnSale && m.atbPriceCents != null) {
-    candidates.push({ shop: 'АТБ', price: m.atbPriceCents });
+    candidates.push({ shop: `АТБ${online('atb')}`, price: m.atbPriceCents });
   }
   const best = candidates.filter((c) => c.price < last).sort((a, b) => a.price - b.price)[0];
   if (!best) return null;
@@ -107,6 +109,42 @@ export function visibleSales(matches: readonly SaleMatch[], overrides: Overrides
     if (row === match || row.silpoOnSale || row.atbOnSale) out.push(row);
   }
   return out;
+}
+
+/**
+ * Акція, чиї датовані теги всі минули, більше не акція: сторона показує звичайну ціну
+ * (стару, якщо відома), «найдешевше» з неї знімається. Картка без жодної акції зникає.
+ * Незмінені рядки — той самий об'єкт.
+ */
+export function dropExpired(matches: readonly SaleMatch[], today: string): SaleMatch[] {
+  const out: SaleMatch[] = [];
+  for (const match of matches) {
+    let row = match;
+    for (const store of ['silpo', 'atb'] as const) {
+      if (!row[`${store}OnSale`] || !allDatedTagsEnded(row[`${store}Promos`], today)) continue;
+      row = {
+        ...row,
+        [`${store}OnSale`]: false,
+        [`${store}PriceCents`]: row[`${store}OldPriceCents`],
+        [`${store}OldPriceCents`]: null,
+        bestShop: row.bestShop === store ? null : row.bestShop,
+      };
+    }
+    if (row === match || row.silpoOnSale || row.atbOnSale) out.push(row);
+  }
+  return out;
+}
+
+export type SalesFilter = { store: 'all' | StoreId; inStore: boolean };
+
+/** Магазин: у ньому є акція. «У магазині»: є акція без позначки «лише онлайн». */
+export function filterSales(matches: readonly SaleMatch[], filter: SalesFilter): SaleMatch[] {
+  const stores: StoreId[] = filter.store === 'all' ? ['silpo', 'atb'] : [filter.store];
+  return matches.filter((m) =>
+    stores.some(
+      (store) => m[`${store}OnSale`] && (!filter.inStore || !isOnlineOnly(m[`${store}Promos`])),
+    ),
+  );
 }
 
 /** Варіант, обраний користувачем у шторці (лише на цю сесію). */

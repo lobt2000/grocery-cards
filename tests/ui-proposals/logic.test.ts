@@ -8,7 +8,9 @@ import {
   oftenSlot,
   pickKey,
   createGeneration,
+  dropExpired,
   effectiveVerdict,
+  filterSales,
   isMaybeMatch,
   saveLine,
   verdictKey,
@@ -210,4 +212,49 @@ test('often slot shows the variant promo tags; bare price has none', () => {
   const bare = oftenSlot('молоко', price({ silpoPriceCents: 4000 }), 'silpo', new Map(), new Map());
   assert.deepEqual(bare.promos, []);
   assert.equal(bare.productId, null);
+});
+
+const ended = { ...onlineTag, key: 'silpo:cinotyzhyky', where: 'store' as const, endDate: '2026-12-23' };
+const running = { ...ended, endDate: '2026-12-30' };
+const appTag = { ...onlineTag, key: 'silpo:cinodidjiky', where: 'app' as const };
+
+test('expired: a side whose dated tags all ended stops being a sale', () => {
+  const m = match({ silpoPromos: [ended], silpoOldPriceCents: 4500, bestShop: 'silpo' });
+  const [row] = dropExpired([m], '2026-12-24');
+  assert.equal(row.silpoOnSale, false);
+  assert.equal(row.silpoPriceCents, 4500);
+  assert.equal(row.silpoOldPriceCents, null);
+  assert.equal(row.bestShop, null);
+  assert.equal(row.atbOnSale, true);
+  assert.deepEqual(row.silpoPromos, [ended]);
+});
+
+test('expired: a card with no sale left is removed; untouched rows keep identity', () => {
+  const gone = match({ silpoPromos: [ended], atbOnSale: false });
+  const live = match({ silpoPromos: [ended, running] });
+  const plain = match();
+  const out = dropExpired([gone, live, plain], '2026-12-24');
+  assert.equal(out.length, 2);
+  assert.equal(out[0], live);
+  assert.equal(out[1], plain);
+});
+
+test('filter by store', () => {
+  const silpoOnly = match({ atbOnSale: false });
+  const both = match();
+  assert.deepEqual(filterSales([silpoOnly, both], { store: 'atb', inStore: false }), [both]);
+  assert.deepEqual(filterSales([silpoOnly, both], { store: 'all', inStore: false }), [silpoOnly, both]);
+});
+
+test('in-store filter drops online-only sales, keeps app sales', () => {
+  const online = match({ atbOnSale: false, silpoPromos: [onlineTag] });
+  const app = match({ atbOnSale: false, silpoPromos: [appTag] });
+  const mixed = match({ silpoPromos: [onlineTag] });
+  assert.deepEqual(filterSales([online, app, mixed], { store: 'all', inStore: true }), [app, mixed]);
+  assert.deepEqual(filterSales([online, app, mixed], { store: 'silpo', inStore: true }), [app]);
+});
+
+test('savings line says when the cheapest sale is online only', () => {
+  const m = match({ atbOnSale: false, silpoPromos: [onlineTag] });
+  assert.match(saveLine(m) ?? '', /у Сільпо \(лише онлайн\)/);
 });

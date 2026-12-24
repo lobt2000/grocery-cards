@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  discountPercent,
+  promoDateText,
+  purchasesLine,
+  soonestTag,
+  updatedText,
+} from '../../src/components/proposals/display';
+import type { PromoTag } from '../../src/sync/saleMatches/types';
+import { pluralUk } from '../../src/util/plural';
+
+const tag = (startDate: string | null, endDate: string | null, key = 'k'): PromoTag => ({
+  key,
+  label: 'x',
+  where: null,
+  startDate,
+  endDate,
+  note: null,
+});
+
+test('plural', () => {
+  const f = ['покупка', 'покупки', 'покупок'] as const;
+  assert.deepEqual(
+    [0, 1, 2, 5, 11, 21, 22, 112].map((n) => pluralUk(n, f)),
+    ['покупок', 'покупка', 'покупки', 'покупок', 'покупок', 'покупка', 'покупки', 'покупок'],
+  );
+});
+
+test('purchases line', () => {
+  assert.equal(purchasesLine({ receipt_count: 3, last_price_cents: 5590 }), '3 покупки · востаннє 55.90 ₴');
+  assert.equal(purchasesLine({ receipt_count: 1, last_price_cents: null }), '1 покупка');
+});
+
+test('discount percent', () => {
+  assert.equal(discountPercent(6390, 9840), 35);
+  assert.equal(discountPercent(9840, 9840), null);
+  assert.equal(discountPercent(6390, null), null);
+});
+
+test('promo dates', () => {
+  assert.equal(promoDateText(tag('2026-12-24', '2026-12-30'), '2026-12-24'), '24.12–30.12 · ще 6 днів');
+  assert.equal(promoDateText(tag(null, '2027-01-06'), '2026-12-24'), 'до 06.01 · ще 13 днів');
+  assert.equal(promoDateText(tag(null, '2026-12-25'), '2026-12-24'), 'до 25.12 · ще 1 день');
+  assert.equal(promoDateText(tag(null, '2026-12-24'), '2026-12-24'), 'до 24.12 · останній день');
+  assert.equal(promoDateText(tag(null, '2026-12-23'), '2026-12-24'), null);
+  assert.equal(promoDateText(tag(null, null), '2026-12-24'), null);
+});
+
+test('soonest tag: earliest end among those not ended', () => {
+  const tags = [tag(null, '2026-12-23', 'a'), tag(null, null, 'b'), tag(null, '2026-12-30', 'c'), tag(null, '2026-12-26', 'd')];
+  assert.equal(soonestTag(tags, '2026-12-24')?.key, 'd');
+  assert.equal(soonestTag([tag(null, null)], '2026-12-24'), null);
+});
+
+test('updated text', () => {
+  const now = new Date(2026, 11, 24, 12, 0);
+  assert.equal(updatedText(new Date(2026, 11, 24, 10, 22).toISOString(), now), 'Оновлено 10:22');
+  assert.equal(updatedText(new Date(2026, 11, 23, 22, 10).toISOString(), now), 'Оновлено вчора 22:10');
+  assert.equal(updatedText(new Date(2026, 11, 21, 9, 5).toISOString(), now), 'Оновлено 21.12 09:05');
+  assert.equal(updatedText(null, now), null);
+  assert.equal(updatedText('garbage', now), null);
+});
