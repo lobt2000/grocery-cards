@@ -6,6 +6,7 @@ import { t } from '../../i18n/uk';
 import type { CatalogVariant, StoreId } from '../../sync/saleMatches/types';
 import { spacing } from '../../theme';
 import { formatMoneyUah } from '../../util/units';
+import { variantMeta } from './display';
 import { ItemThumb } from './ItemThumb';
 import { variantKey, variantPrices } from './logic';
 import { PromoChips } from './PromoChips';
@@ -32,6 +33,7 @@ function VariantRow({
 }) {
   const { price, old, onSale, unitLabel } = variantPrices(v);
   const perKg = unitLabel === '₴/кг';
+  const meta = variantMeta(v, unitLabel, onSale);
   const accent = SHOPS[v.store].accent;
   return (
     <Pressable
@@ -45,14 +47,7 @@ function VariantRow({
         <Text style={styles.variantName} numberOfLines={2}>
           {v.name}
         </Text>
-        <Text style={styles.variantMeta}>
-          {v.brand ? `${v.brand} · ` : ''}
-          {v.byWeight ? 'вагове · ' : ''}
-          {unitLabel}
-          {v.pricedPer100g ? ' · з ₴/100 г ×10' : ''}
-          {onSale ? ' · акція' : ''}
-          {v.substitute ? ` · ${t.proposals.otherBrand}` : ''}
-        </Text>
+        {meta ? <Text style={styles.variantMeta}>{meta}</Text> : null}
         <Text style={styles.variantPrice}>
           {formatMoneyUah(price)}
           {perKg && price != null ? ' / кг' : ''}

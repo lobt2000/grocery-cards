@@ -9,6 +9,7 @@ import {
   salesStatusText,
   soonestTag,
   updatedText,
+  variantMeta,
 } from '../../src/components/proposals/display';
 import type { PromoTag } from '../../src/sync/saleMatches/types';
 import { pluralUk } from '../../src/util/plural';
@@ -84,4 +85,15 @@ test('salesEmptyText: searching, nothing found, or hidden by the filter', () => 
   assert.match(salesEmptyText(false, false), /^Поки немає акцій/);
   assert.equal(salesEmptyText(true, true), 'Немає акцій за цим фільтром');
   assert.equal(salesEmptyText(false, true), 'Немає акцій за цим фільтром');
+});
+
+test('variantMeta: a plain pack price adds no lone «₴» after the brand', () => {
+  const plain = { brand: 'Моршинська', byWeight: false, pricedPer100g: false, substitute: false };
+  assert.equal(variantMeta(plain, '₴', false), 'Моршинська');
+  assert.equal(variantMeta({ ...plain, brand: null }, '₴', false), '');
+  assert.equal(variantMeta(plain, '₴/уп.', false), 'Моршинська · ₴/уп.');
+  assert.equal(
+    variantMeta({ brand: null, byWeight: true, pricedPer100g: true, substitute: true }, '₴/кг', true),
+    'вагове · ₴/кг · з ₴/100 г ×10 · акція · інша марка',
+  );
 });

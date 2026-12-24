@@ -1,7 +1,7 @@
 /** Тексти карток «Пропозиції»: чисті функції без react-native, покриті тестами. */
 import { daysBetween } from '../../db/insightsMath';
 import { t } from '../../i18n/uk';
-import type { PromoTag } from '../../sync/saleMatches/types';
+import type { CatalogVariant, PromoTag } from '../../sync/saleMatches/types';
 import { pluralUk } from '../../util/plural';
 import { formatClock } from '../../util/savedAt';
 import { formatMoneyUah } from '../../util/units';
@@ -65,4 +65,22 @@ export function salesStatusText(builtAt: string | null, count: number, busy: boo
 export function salesEmptyText(busy: boolean, anySales: boolean): string {
   if (anySales) return t.proposals.nothingFiltered;
   return busy ? t.proposals.scanningSales : t.proposals.emptySales;
+}
+
+/** Рядок під назвою варіанта: «Моршинська · вагове · ₴/кг · акція». Голе «₴» нічого не каже — без нього. */
+export function variantMeta(
+  v: Pick<CatalogVariant, 'brand' | 'byWeight' | 'pricedPer100g' | 'substitute'>,
+  unitLabel: string | null,
+  onSale: boolean,
+): string {
+  return [
+    v.brand,
+    v.byWeight && 'вагове',
+    unitLabel !== '₴' && unitLabel,
+    v.pricedPer100g && 'з ₴/100 г ×10',
+    onSale && 'акція',
+    v.substitute && t.proposals.otherBrand,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
