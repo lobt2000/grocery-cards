@@ -23,17 +23,14 @@ import type { OftenBuyPrice, SaleMatch, StoreId } from './types';
 export async function buildSaleMatches(): Promise<{
   matches: SaleMatch[];
   oftenBuyPrices: OftenBuyPrice[];
-  statsCount: number;
-  offerCount: number;
   /** Stores whose offers could not be fetched this run (sales unknown, not ended). */
   failedStores: StoreId[];
-  note: string;
 }> {
-  const statsCount = await rebuildItemStats();
+  await rebuildItemStats();
   const items = await listItemStats(100);
   const often = (await listOftenBuyItems(40)).filter((i) => !isJunkItemName(i.display_name));
   const links = await loadLinks([...items, ...often]);
-  const { offers, notes, failedStores } = await fetchOffers();
+  const { offers, failedStores } = await fetchOffers();
   const index = buildOfferIndex(offers);
 
   const candidates = items
@@ -71,23 +68,5 @@ export async function buildSaleMatches(): Promise<{
   // Only a complete run replaces the saved list: a store that failed would be missing from it.
   if (failedStores.length === 0) await saveSaleMatches(matches, new Date());
 
-  const idMatches = matches.filter((m) => m.matchBy === 'id').length;
-  const oftenWithPrice = oftenBuyPrices.filter(
-    (p) => p.silpoVariants.length > 0 || p.atbVariants.length > 0,
-  ).length;
-  notes.push(`id-matches ${idMatches}`);
-  notes.push(`акції ${matches.length}`);
-  notes.push(`часто-ціни ${oftenWithPrice}/${oftenBuyPrices.length}`);
-  notes.push(
-    `ціни сільпо=${matches.filter((m) => m.silpoPriceCents != null).length} атб=${matches.filter((m) => m.atbPriceCents != null).length}`,
-  );
-
-  return {
-    matches,
-    oftenBuyPrices,
-    statsCount,
-    offerCount: offers.length,
-    failedStores,
-    note: `${notes.join(' · ')} · stats ${statsCount} · matches ${matches.length}`,
-  };
+  return { matches, oftenBuyPrices, failedStores };
 }

@@ -7,7 +7,7 @@ import { CopyableTitle } from './CopyableTitle';
 import { purchasesLine } from './display';
 import { IconButton } from './IconButton';
 import { ItemThumb } from './ItemThumb';
-import { canChoose, saveLine, type Verdict, type VerdictRequest } from './logic';
+import { canChoose, saleSlot, saveLine, type Verdict, type VerdictRequest } from './logic';
 import { StoreRow } from './StoreRow';
 import { styles } from './styles';
 
@@ -44,20 +44,7 @@ export const SaleCard = memo(function SaleCard({
       store={store}
       itemName={match.itemName}
       itemNorm={match.itemNorm}
-      slot={{
-        priceCents: match[`${store}PriceCents`],
-        oldPriceCents: match[`${store}OldPriceCents`],
-        onSale: match[`${store}OnSale`],
-        imageUrl: match[`${store}ImageUrl`],
-        unitLabel: match[`${store}UnitLabel`],
-        offerName: match[`${store}Offer`],
-        externalKey: match[`${store}ExternalKey`] ?? null,
-        confidence: match[`${store}Confidence`] ?? null,
-        substitute: Boolean(match[`${store}Substitute`]),
-        verdict,
-        promos: match[`${store}Promos`] ?? [],
-        productId: match[`${store}ProductId`] ?? null,
-      }}
+      slot={saleSlot(match, store, verdict)}
       canPick={
         Boolean(match.itemNorm) &&
         canChoose(match[`${store}Alternatives`] ?? [], match[`${store}PriceCents`] != null)

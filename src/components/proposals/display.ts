@@ -1,15 +1,13 @@
 /** Тексти карток «Пропозиції»: чисті функції без react-native, покриті тестами. */
-import { addDays, dayKey } from '../../db/insightsMath';
+import { daysBetween } from '../../db/insightsMath';
 import { t } from '../../i18n/uk';
 import type { PromoTag } from '../../sync/saleMatches/types';
 import { pluralUk } from '../../util/plural';
+import { formatClock } from '../../util/savedAt';
 import { formatMoneyUah } from '../../util/units';
 
 const PURCHASES = ['покупка', 'покупки', 'покупок'] as const;
 const DAYS = ['день', 'дні', 'днів'] as const;
-const DAY_MS = 24 * 60 * 60_000;
-
-const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 'YYYY-MM-DD' → 'DD.MM'. */
 const dayMonth = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}`;
@@ -37,7 +35,7 @@ export function promoDateText(tag: PromoTag, today: string): string | null {
   const end = tag.endDate;
   if (!end || end < today) return null;
   const range = tag.startDate ? `${dayMonth(tag.startDate)}–${dayMonth(end)}` : `до ${dayMonth(end)}`;
-  const left = Math.round((Date.parse(end) - Date.parse(today)) / DAY_MS);
+  const left = daysBetween(today, end);
   return `${range} · ${left <= 0 ? 'останній день' : `ще ${left} ${pluralUk(left, DAYS)}`}`;
 }
 
@@ -53,13 +51,6 @@ export function soonestTag(tags: readonly PromoTag[], today: string): PromoTag |
 
 /** «Оновлено 10:22» / «Оновлено вчора 22:10» / «Оновлено 21.12 09:05» (місцевий час). */
 export function updatedText(builtAt: string | null, now: Date): string | null {
-  if (!builtAt) return null;
-  const at = new Date(builtAt);
-  if (Number.isNaN(at.getTime())) return null;
-  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  const day = dayKey(at);
-  const today = dayKey(now);
-  if (day === today) return `Оновлено ${time}`;
-  if (day === addDays(today, -1)) return `Оновлено вчора ${time}`;
-  return `Оновлено ${dayMonth(day)} ${time}`;
+  const clock = builtAt ? formatClock(Date.parse(builtAt), now, false) : null;
+  return clock && `Оновлено ${clock}`;
 }

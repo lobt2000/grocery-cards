@@ -7,7 +7,7 @@ import { loadItemImages, needsImageLookup, saveItemImages } from '../../src/db/i
 import { migrate } from '../../src/db/migrations';
 import type { CatalogResults } from '../../src/sync/saleMatches/catalogProbe';
 import type { CatalogHit, SaleMatch } from '../../src/sync/saleMatches/types';
-import { imagesFromCatalog, prioritizeQueue } from '../../src/sync/itemImages';
+import { imagesFromCatalog, preferExact, prioritizeQueue } from '../../src/sync/itemImages';
 import { openDb } from './sqliteAdapter';
 
 async function fresh() {
@@ -101,4 +101,13 @@ test('picture queue: rows scrolled past are dropped, visible rows go first', () 
   );
   assert.deepEqual(queue.map((i) => i.norm_name), ['c', 'b']);
   assert.deepEqual(dropped, ['a']);
+});
+
+test('preferExact: the first exact picture, another brand only when no exact one has a picture', () => {
+  assert.equal(
+    preferExact([{ url: 'other.jpg', substitute: true }, { url: null }, { url: 'exact.jpg' }]),
+    'exact.jpg',
+  );
+  assert.equal(preferExact([{ url: null }, { url: 'other.jpg', substitute: true }]), 'other.jpg');
+  assert.equal(preferExact([{ url: undefined }]), null);
 });

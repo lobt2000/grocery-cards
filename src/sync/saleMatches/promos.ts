@@ -2,6 +2,7 @@
 import { addDays } from '../../db/insightsMath';
 import { formatMoneyUah } from '../../util/units';
 import type { AtbAction, PromoTag, PromoWhere } from './types';
+import { isRow, type JsonRow as Row } from '../../util/jsonShape';
 
 /** Відомі акції Сільпо (`promotions[].id`, лише type 'promo'). */
 const SILPO: Record<string, { label: string; where: PromoWhere | null }> = {
@@ -15,9 +16,6 @@ const SILPO: Record<string, { label: string; where: PromoWhere | null }> = {
   additional: { label: 'Додаткові пропозиції', where: null },
 };
 
-type Row = Record<string, unknown>;
-
-const isRow = (v: unknown): v is Row => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);
 
 function tag(
@@ -212,7 +210,15 @@ export function mergeTags(...lists: (readonly PromoTag[] | null | undefined)[]):
       };
     }
   }
-  return out;
+  return withoutDuplicateCard(out);
+}
+
+/** Група «з карткою» і ціна з карткою — одна умова: лишаємо тег групи з ціною в примітці. */
+function withoutDuplicateCard(tags: PromoTag[]): PromoTag[] {
+  const card = tags.find((t) => t.key === 'atb:card');
+  const group = tags.find((t) => t.where === 'card' && t.key !== 'atb:card');
+  if (!card || !group) return tags;
+  return tags.filter((t) => t !== card).map((t) => (t === group ? { ...t, note: t.note ?? card.note } : t));
 }
 
 export function isTagEnded(tag: PromoTag, today: string): boolean {

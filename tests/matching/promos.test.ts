@@ -191,3 +191,16 @@ test('ended tags, online-only', () => {
   assert.equal(isOnlineOnly([tag(null, 'store'), tag(null, 'online')]), true);
   assert.equal(isOnlineOnly([tag(null, 'app')]), false);
 });
+
+test('mergeTags: a card group and the product card price become one tag, in any order', () => {
+  const cardPrice: PromoTag = {
+    key: 'atb:card', label: 'З карткою АТБ', where: 'card', startDate: null, endDate: null, note: 'з карткою 15.50 ₴',
+  };
+  const group: PromoTag = {
+    key: 'atb:581', label: 'З карткою АТБ', where: 'card', startDate: '2026-12-24', endDate: '2026-12-30', note: null,
+  };
+  for (const merged of [mergeTags([cardPrice], [group]), mergeTags([group], [cardPrice])]) {
+    assert.deepEqual(merged, [{ ...group, note: 'з карткою 15.50 ₴' }]);
+  }
+  assert.deepEqual(mergeTags([cardPrice]), [cardPrice]);
+});

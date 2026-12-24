@@ -234,8 +234,6 @@ export const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: spacing.md,
   },
-  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  titleGrow: { flex: 1 },
   toastText: { color: colors.text, fontSize: 13, flex: 1 },
   toastUndo: { ...textStyles.link, fontSize: 13 },
 });

@@ -12,26 +12,27 @@ import type { CatalogHit, MatchItem, SaleMatch } from './saleMatches/types';
 
 export type ItemImageRow = { normName: string; url: string | null };
 
-export function firstImage(ranked: readonly CatalogHit[], exactOnly = false): string | null {
-  return ranked.find((h) => h.imageUrl && !(exactOnly && h.substitute))?.imageUrl ?? null;
+type Pic = { url: string | null | undefined; substitute?: boolean };
+
+/** Перша картинка точного товару; товар іншої марки — лише якщо точного нема ніде. */
+export function preferExact(pics: readonly Pic[]): string | null {
+  return pics.find((p) => p.url && !p.substitute)?.url ?? pics.find((p) => p.url)?.url ?? null;
 }
+
+const hitPics = (hits: readonly CatalogHit[]) =>
+  hits.map((h) => ({ url: h.imageUrl, substitute: h.substitute }));
 
 /** Точний товар Сільпо, точний АТБ; товар іншої марки — лише якщо точного нема ніде. */
-export function pickItemImage(
-  silpo: readonly CatalogHit[],
-  atb: readonly CatalogHit[],
-): string | null {
-  return firstImage(silpo, true) ?? firstImage(atb, true) ?? firstImage(silpo) ?? firstImage(atb);
+export function pickItemImage(silpo: readonly CatalogHit[], atb: readonly CatalogHit[]): string | null {
+  return preferExact([...hitPics(silpo), ...hitPics(atb)]);
 }
 
-/** Те саме для сторін рядка акції (чи слотів «Часто»). */
-export function pickSideImage(
-  silpo: { url: string | null; substitute?: boolean },
-  atb: { url: string | null; substitute?: boolean },
-): string | null {
-  return (
-    (silpo.substitute ? null : silpo.url) ?? (atb.substitute ? null : atb.url) ?? silpo.url ?? atb.url
-  );
+/** Картинка рядка акції: точний товар Сільпо, потім АТБ, інакше іншої марки. */
+export function matchImage(m: SaleMatch): string | null {
+  return preferExact([
+    { url: m.silpoImageUrl, substitute: m.silpoSubstitute },
+    { url: m.atbImageUrl, substitute: m.atbSubstitute },
+  ]);
 }
 
 /** На товар: точний товар (Сільпо, потім АТБ), інакше іншої марки, інакше з рядка акції. */
@@ -46,10 +47,7 @@ export function imagesFromCatalog(
     if (url) out.set(normName, url);
   }
   for (const m of matches) {
-    const url = pickSideImage(
-      { url: m.silpoImageUrl, substitute: m.silpoSubstitute },
-      { url: m.atbImageUrl, substitute: m.atbSubstitute },
-    );
+    const url = matchImage(m);
     if (m.itemNorm && url && !out.has(m.itemNorm)) out.set(m.itemNorm, url);
   }
   return [...out].map(([normName, url]) => ({ normName, url }));
@@ -112,7 +110,7 @@ export async function lookupItemImages(items: MatchItem[]): Promise<ItemImageRow
   items.forEach((item, i) => {
     const hits = silpo.get(silpoLookupKey(lookups[i]));
     const silpoHits = hits ? ranked(item, hits, 'silpo') : null;
-    const exact = silpoHits ? firstImage(silpoHits, true) : null;
+    const exact = silpoHits?.find((h) => h.imageUrl && !h.substitute)?.imageUrl ?? null;
     // Only an exact Silpo product settles it; otherwise ATB may have the item itself
     if (exact) out.push({ normName: item.norm_name, url: exact });
     else rest.push({ item, silpoHits });

@@ -8,6 +8,7 @@ import type {
 } from '../../sync/saleMatches/types';
 import type { ProductLink } from '../../sync/saleMatches/links';
 import { allDatedTagsEnded, isOnlineOnly } from '../../sync/saleMatches/promos';
+import { t } from '../../i18n/uk';
 import { compareOftenBuy } from '../../util/oftenBuyScore';
 
 export type Verdict = 'confirmed' | 'rejected' | null;
@@ -52,11 +53,6 @@ export function effectiveVerdict(
   return confirmed ? 'confirmed' : null;
 }
 
-/** Збережені вердикти (✓/✗) як overrides: збережений список акцій будувався до них. */
-export function overridesFromLinks(links: readonly ProductLink[]): Map<string, Verdict> {
-  return new Map(links.map((l) => [verdictKey(l.itemNorm, l.store, l.externalKey), l.verdict]));
-}
-
 export function isMaybeMatch(confidence: number | null | undefined, verdict: Verdict): boolean {
   return verdict !== 'confirmed' && confidence != null && confidence < LOW_CONFIDENCE;
 }
@@ -65,12 +61,11 @@ export function saveLine(m: SaleMatch): string | null {
   const last = m.lastPriceCents;
   if (last == null) return null;
   const candidates: { shop: string; price: number }[] = [];
-  const online = (store: StoreId) => (isOnlineOnly(m[`${store}Promos`]) ? ' (лише онлайн)' : '');
-  if (m.silpoOnSale && m.silpoPriceCents != null) {
-    candidates.push({ shop: `Сільпо${online('silpo')}`, price: m.silpoPriceCents });
-  }
-  if (m.atbOnSale && m.atbPriceCents != null) {
-    candidates.push({ shop: `АТБ${online('atb')}`, price: m.atbPriceCents });
+  for (const store of ['silpo', 'atb'] as const) {
+    const price = m[`${store}PriceCents`];
+    if (!m[`${store}OnSale`] || price == null) continue;
+    const online = isOnlineOnly(m[`${store}Promos`]) ? ' (лише онлайн)' : '';
+    candidates.push({ shop: `${t.stores[store]}${online}`, price });
   }
   const best = candidates.filter((c) => c.price < last).sort((a, b) => a.price - b.price)[0];
   if (!best) return null;
@@ -92,6 +87,37 @@ function withoutSide(m: SaleMatch, store: StoreId): SaleMatch {
     [`${store}Promos`]: [],
     [`${store}ProductId`]: null,
   };
+}
+
+/**
+ * Збережений список будувався до пізніших ✓/✗: застосувати їх так, як це зробив би новий
+ * скан. ✓ — лише з наявного зв'язку (знятий ✓ не повертається), ✗ ховає сторону й варіант,
+ * картка без жодної акції зникає. Незмінені рядки — той самий об'єкт.
+ */
+export function applyLinks(matches: readonly SaleMatch[], links: readonly ProductLink[]): SaleMatch[] {
+  const verdicts = new Map(links.map((l) => [verdictKey(l.itemNorm, l.store, l.externalKey), l.verdict]));
+  const verdictOf = (norm: string, store: StoreId, key: string | null | undefined) =>
+    key ? verdicts.get(verdictKey(norm, store, key)) : undefined;
+  const out: SaleMatch[] = [];
+  for (const match of matches) {
+    const norm = match.itemNorm;
+    if (!norm) {
+      out.push(match);
+      continue;
+    }
+    let row = match;
+    for (const store of ['silpo', 'atb'] as const) {
+      const verdict = verdictOf(norm, store, row[`${store}ExternalKey`]);
+      if (verdict === 'rejected') row = withoutSide(row, store);
+      const confirmed = verdict === 'confirmed';
+      if (Boolean(row[`${store}Confirmed`]) !== confirmed) row = { ...row, [`${store}Confirmed`]: confirmed };
+      const alts = row[`${store}Alternatives`];
+      const kept = alts?.filter((v) => verdictOf(norm, store, v.externalKey) !== 'rejected');
+      if (alts && kept && kept.length !== alts.length) row = { ...row, [`${store}Alternatives`]: kept };
+    }
+    if (row === match || row.silpoOnSale || row.atbOnSale) out.push(row);
+  }
+  return out;
 }
 
 /**
@@ -260,6 +286,24 @@ export type Slot = {
   /** Для шторки; вибір пропонуємо за `canChoose`. */
   alternatives: CatalogVariant[];
 };
+
+/** Слот сторони рядка акції (той самий вигляд, що й у «Часто»; шторка бере варіанти з рядка). */
+export function saleSlot(m: SaleMatch, store: StoreId, verdict: Verdict): Omit<Slot, 'alternatives'> {
+  return {
+    priceCents: m[`${store}PriceCents`],
+    oldPriceCents: m[`${store}OldPriceCents`],
+    onSale: m[`${store}OnSale`],
+    imageUrl: m[`${store}ImageUrl`],
+    unitLabel: m[`${store}UnitLabel`],
+    offerName: m[`${store}Offer`],
+    externalKey: m[`${store}ExternalKey`] ?? null,
+    confidence: m[`${store}Confidence`] ?? null,
+    substitute: Boolean(m[`${store}Substitute`]),
+    verdict,
+    promos: m[`${store}Promos`] ?? [],
+    productId: m[`${store}ProductId`] ?? null,
+  };
+}
 
 /** Є з чого обирати: кілька варіантів, або слот порожній, а прийнятний варіант лишився. */
 export function canChoose(alternatives: readonly unknown[], hasPrice: boolean): boolean {

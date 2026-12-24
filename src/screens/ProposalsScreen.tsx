@@ -33,7 +33,7 @@ import { StatusRow } from '../components/proposals/StatusRow';
 import { styles } from '../components/proposals/styles';
 import { Toast } from '../components/proposals/Toast';
 import { useItemImages } from '../hooks/useItemImages';
-import { pickSideImage } from '../sync/itemImages';
+import { matchImage, preferExact } from '../sync/itemImages';
 import { usePriceAlerts } from '../hooks/usePriceAlerts';
 import { useProposals } from '../hooks/useProposals';
 import type { ItemStat } from '../db/frequency';
@@ -131,14 +131,11 @@ export function ProposalsScreen() {
     [visible, picks, overrides, today],
   );
   const filtered = useMemo(() => filterSales(sales, filter), [sales, filter]);
-  const counts = useMemo(
-    () => ({
-      all: filterSales(sales, { store: 'all', inStore: filter.inStore }).length,
-      silpo: filterSales(sales, { store: 'silpo', inStore: filter.inStore }).length,
-      atb: filterSales(sales, { store: 'atb', inStore: filter.inStore }).length,
-    }),
-    [sales, filter.inStore],
-  );
+  const counts = useMemo(() => {
+    const count = (store: SalesFilter['store']) =>
+      filterSales(sales, { store, inStore: filter.inStore }).length;
+    return { all: count('all'), silpo: count('silpo'), atb: count('atb') };
+  }, [sales, filter.inStore]);
 
   // One picture per item in every tab: «Часто» and «Акції» items now, «Мої» as rows come into view.
   useEffect(() => ensure(often), [often, ensure]);
@@ -165,54 +162,61 @@ export function ProposalsScreen() {
       },
   );
 
+  // Slots apart from pictures: a picture arriving must not rebuild every «Часто» card.
+  const oftenSlots = useMemo(
+    () =>
+      tab === 'often'
+        ? often.map((item) => {
+            const price = oftenPrices.get(item.norm_name);
+            return {
+              item,
+              silpo: oftenSlot(item.norm_name, price, 'silpo', picks, overrides),
+              atb: oftenSlot(item.norm_name, price, 'atb', picks, overrides),
+              bestShop: price?.bestShop ?? null,
+            };
+          })
+        : [],
+    [tab, often, oftenPrices, picks, overrides],
+  );
+
   const rows = useMemo<Row[]>(() => {
     if (tab === 'sales') {
       return filtered.map((match) => ({
         type: 'sale',
         key: `sale|${match.itemNorm ?? `${match.itemName}-${match.productKey ?? ''}`}`,
         match,
-        imageUrl:
-          (match.itemNorm ? images.get(match.itemNorm) : null) ??
-          pickSideImage(
-            { url: match.silpoImageUrl, substitute: match.silpoSubstitute },
-            { url: match.atbImageUrl, substitute: match.atbSubstitute },
-          ),
+        imageUrl: (match.itemNorm ? images.get(match.itemNorm) : null) ?? matchImage(match),
       }));
     }
     if (tab === 'often') {
-      return often.map((item) => {
-        const price = oftenPrices.get(item.norm_name);
-        const silpo = oftenSlot(item.norm_name, price, 'silpo', picks, overrides);
-        const atb = oftenSlot(item.norm_name, price, 'atb', picks, overrides);
-        return {
-          type: 'often',
-          key: `often|${item.norm_name}`,
-          item,
-          silpo,
-          atb,
-          bestShop: price?.bestShop ?? null,
-          imageUrl:
-            images.get(item.norm_name) ??
-            pickSideImage(
-              { url: silpo.imageUrl, substitute: silpo.substitute },
-              { url: atb.imageUrl, substitute: atb.substitute },
-            ),
-        };
-      });
+      return oftenSlots.map(({ item, silpo, atb, bestShop }) => ({
+        type: 'often',
+        key: `often|${item.norm_name}`,
+        item,
+        silpo,
+        atb,
+        bestShop,
+        imageUrl:
+          images.get(item.norm_name) ??
+          preferExact([
+            { url: silpo.imageUrl, substitute: silpo.substitute },
+            { url: atb.imageUrl, substitute: atb.substitute },
+          ]),
+      }));
     }
     return filterItems(allItems, query).map((item) => {
       const price = oftenPrices.get(item.norm_name);
       const variants = [...(price?.silpoVariants ?? []), ...(price?.atbVariants ?? [])];
-      const image =
-        variants.find((v) => v.imageUrl && !v.substitute) ?? variants.find((v) => v.imageUrl);
       return {
         type: 'mine',
         key: `mine|${item.norm_name}`,
         item,
-        imageUrl: images.get(item.norm_name) ?? image?.imageUrl ?? null,
+        imageUrl:
+          images.get(item.norm_name) ??
+          preferExact(variants.map((v) => ({ url: v.imageUrl, substitute: v.substitute }))),
       };
     });
-  }, [tab, filtered, often, allItems, query, oftenPrices, picks, overrides, images]);
+  }, [tab, filtered, oftenSlots, allItems, query, oftenPrices, images]);
 
   const pickFromSale = useCallback((m: SaleMatch, store: StoreId) => {
     if (!m.itemNorm) return;

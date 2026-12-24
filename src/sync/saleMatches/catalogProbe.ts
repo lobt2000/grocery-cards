@@ -10,6 +10,7 @@ import {
 } from '../../db/oftenBuyCache';
 import { getProductLinks } from '../../db/productLinks';
 import { lookupSilpoVariantsBatch, silpoLookupKey } from '../../silpo/catalog';
+import { mapLimit } from '../../util/mapLimit';
 import { lookupQueryForStore } from '../../util/storeBrands';
 import { buildLinkIndex, type LinkIndex } from './links';
 import { rankHits } from './rank';
@@ -25,22 +26,6 @@ export async function loadLinks(items: readonly MatchItem[]): Promise<LinkIndex>
   } catch {
     return buildLinkIndex([]);
   }
-}
-
-async function forEachWithLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
-  const queue = [...items];
-  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
-    while (queue.length) {
-      const item = queue.shift();
-      if (item === undefined) return;
-      try {
-        await fn(item);
-      } catch {
-        // skip
-      }
-    }
-  });
-  await Promise.all(workers);
 }
 
 /** Cache is an optimisation: a broken read must not break pricing. */
@@ -105,7 +90,7 @@ export async function probeCatalogs(
     need.forEach((item, i) => keep('silpo', item, byKey.get(silpoLookupKey(lookups[i]))));
   };
   const atb = () =>
-    forEachWithLimit(stale('atb'), 3, async (item) => {
+    mapLimit(stale('atb'), 3, async (item) => {
       let hits: CachedHit[] | undefined;
       try {
         hits = await lookupAtbVariants(query('atb', item), LIMIT);

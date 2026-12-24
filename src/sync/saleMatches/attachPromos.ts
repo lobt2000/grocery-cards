@@ -3,6 +3,8 @@
  * індекс груп АТБ (за кодом товару). Чиста логіка; незмінені рядки лишаються тими самими
  * об'єктами (memo в списку).
  */
+import type { JsonRow } from '../../util/jsonShape';
+import { hasSalePrice } from '../../util/match';
 import { atbActionTag, atbProductTags, isTagEnded, mergeTags } from './promos';
 import type { AtbAction, CatalogVariant, OftenBuyPrice, PromoTag, SaleMatch, StoreId } from './types';
 
@@ -11,7 +13,7 @@ export type PromoSources = {
   atb: Readonly<Record<string, PromoTag[]>>;
 };
 
-type Row = Record<string, unknown>;
+type Row = JsonRow;
 
 /** Код товару АТБ → теги його груп акцій і власні прапорці (картка, онлайн). */
 export function buildAtbPromoIndex(
@@ -24,16 +26,6 @@ export function buildAtbPromoIndex(
     for (const row of products) {
       const code = row.productCode != null ? String(row.productCode).trim() : '';
       if (code) out[code] = mergeTags(out[code], [group], atbProductTags(row));
-    }
-  }
-  // Група «з карткою» і ціна з карткою — це одна умова: лишаємо тег групи з ціною в примітці
-  for (const [code, tags] of Object.entries(out)) {
-    const card = tags.find((t) => t.key === 'atb:card');
-    const group = tags.find((t) => t.where === 'card' && t.key !== 'atb:card');
-    if (card && group) {
-      out[code] = tags
-        .filter((t) => t !== card)
-        .map((t) => (t === group ? { ...t, note: t.note ?? card.note } : t));
     }
   }
   return out;
@@ -51,8 +43,7 @@ export function dropEndedTags(src: PromoSources, today: string): PromoSources {
   };
 }
 
-const variantOnSale = (v: CatalogVariant) =>
-  v.onSale || (v.oldPriceCents != null && v.priceCents != null && v.oldPriceCents > v.priceCents);
+const variantOnSale = (v: CatalogVariant) => v.onSale || hasSalePrice(v.priceCents, v.oldPriceCents);
 
 /** Id товарів Сільпо, для яких варто взяти деталі: на акції й з відомою акцією. */
 export function silpoPromoTargets(

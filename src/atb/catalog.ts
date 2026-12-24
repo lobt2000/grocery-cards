@@ -13,6 +13,7 @@ import { parseProductName } from '../util/productName';
 import { expandSearchQueries, scoreProductRelevance } from '../util/productRelevance';
 import { catalogHitAcceptable, exclusiveStoreForName } from '../util/storeBrands';
 import { parsePackInfo, toPricePer100gCents, toPricePerKgCents } from '../util/units';
+import { isRow, type JsonRow as Row } from '../util/jsonShape';
 
 const SEARCH_URL = 'https://api.multisearch.io/';
 const SEARCH_KEY = '63a6d0a760fd2d0562c4061b78e64754';
@@ -54,9 +55,6 @@ export type AtbCatalogHit = {
   promos: PromoTag[];
 };
 
-type Row = Record<string, unknown>;
-
-const isRow = (v: unknown): v is Row => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * ATB multisearch інколи віддає `items` як плоский масив товарів,

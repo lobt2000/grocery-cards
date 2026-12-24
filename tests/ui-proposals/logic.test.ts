@@ -11,7 +11,7 @@ import {
   dropExpired,
   effectiveVerdict,
   filterSales,
-  overridesFromLinks,
+  applyLinks,
   isMaybeMatch,
   saveLine,
   verdictKey,
@@ -19,6 +19,7 @@ import {
   type OftenItem,
   type Verdict,
 } from '../../src/components/proposals/logic';
+import type { ProductLink } from '../../src/sync/saleMatches/links';
 import type { CatalogVariant, OftenBuyPrice, SaleMatch } from '../../src/sync/saleMatches/types';
 
 const match = (patch: Partial<SaleMatch> = {}) =>
@@ -260,13 +261,37 @@ test('savings line says when the cheapest sale is online only', () => {
   assert.match(saveLine(m) ?? '', /у Сільпо \(лише онлайн\)/);
 });
 
-test('saved list: match verdicts from product links apply after a restart', () => {
-  const ov = overridesFromLinks([
+test('saved list: stored verdicts apply after a restart', () => {
+  const links: ProductLink[] = [
     { itemNorm: 'молоко', store: 'silpo', externalKey: 's1', verdict: 'rejected' },
     { itemNorm: 'молоко', store: 'atb', externalKey: 'a1', verdict: 'confirmed' },
-  ]);
-  const [row] = visibleSales([match()], ov);
+  ];
+  const [row] = applyLinks([match()], links);
   assert.equal(row.silpoOnSale, false);
+  assert.equal(row.silpoExternalKey, null);
   assert.equal(row.atbOnSale, true);
-  assert.equal(effectiveVerdict(ov, 'молоко', 'atb', 'a1', false), 'confirmed');
+  assert.equal(row.atbConfirmed, true);
+});
+
+test('saved list: a ✓ cleared after the list was saved stays cleared', () => {
+  const saved = match({ silpoConfirmed: true });
+  const [row] = applyLinks([saved], []);
+  assert.equal(row.silpoConfirmed, false);
+  assert.equal(effectiveVerdict(new Map(), 'молоко', 'silpo', 's1', row.silpoConfirmed), null);
+});
+
+test('saved list: rejected alternatives go, a row with no sale left goes, untouched rows are kept as is', () => {
+  const alts = [variant('s2'), variant('s3')];
+  const links: ProductLink[] = [
+    { itemNorm: 'молоко', store: 'silpo', externalKey: 's2', verdict: 'rejected' },
+    { itemNorm: 'хліб', store: 'atb', externalKey: 'a1', verdict: 'rejected' },
+  ];
+  const plain = match({ itemNorm: 'сир' });
+  const out = applyLinks(
+    [match({ silpoAlternatives: alts }), match({ itemNorm: 'хліб', silpoOnSale: false }), plain],
+    links,
+  );
+  assert.deepEqual(out[0].silpoAlternatives, [alts[1]]);
+  assert.equal(out.length, 2);
+  assert.equal(out[1], plain);
 });

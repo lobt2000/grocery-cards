@@ -1,6 +1,7 @@
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import { isAuthError } from '../util/http';
-import { pickBestObjectArray } from '../util/jsonShape';
+import { mapLimit } from '../util/mapLimit';
+import { isRow, pickBestObjectArray } from '../util/jsonShape';
 import {
   collectProductKeys,
   extractPriceCents,
@@ -258,14 +259,10 @@ function filterHits(query: string, rows: unknown[], limit: number): SilpoCatalog
   return strict.length ? strict : filterPass(query, hits, limit, true);
 }
 
-async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<unknown[]> {
-  const url = new URL(`${ECOM_API}/branches/${DEFAULT_BRANCH_ID}/products`);
-  url.searchParams.set('search', search);
-  url.searchParams.set('limit', String(fetchLimit));
-  url.searchParams.set('inStock', 'true');
-
-  const res = await fetchWithTimeout(
-    url.toString(),
+/** Публічний GET до вітрини Сільпо (без логіну). */
+function silpoEcomGet(url: string): Promise<Response> {
+  return fetchWithTimeout(
+    url,
     {
       method: 'GET',
       headers: {
@@ -275,6 +272,15 @@ async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<un
     },
     12_000,
   );
+}
+
+async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<unknown[]> {
+  const url = new URL(`${ECOM_API}/branches/${DEFAULT_BRANCH_ID}/products`);
+  url.searchParams.set('search', search);
+  url.searchParams.set('limit', String(fetchLimit));
+  url.searchParams.set('inStock', 'true');
+
+  const res = await silpoEcomGet(url.toString());
   if (!res.ok) throw new Error(`Silpo ecom search ${res.status}`);
   const data = (await res.json()) as { items?: unknown[] };
   return Array.isArray(data.items) ? data.items : [];
@@ -286,21 +292,11 @@ async function fetchSilpoEcomRaw(search: string, fetchLimit: number): Promise<un
  */
 export async function fetchSilpoProductDetail(productId: string): Promise<Record<string, unknown> | null> {
   const url = `${ECOM_API}/branches/${DEFAULT_BRANCH_ID}/products/${encodeURIComponent(productId)}`;
-  const res = await fetchWithTimeout(
-    url,
-    {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'Mozilla/5.0 (compatible; grocery-cards/1.0)',
-      },
-    },
-    12_000,
-  );
+  const res = await silpoEcomGet(url);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Silpo product ${res.status}`);
   const data = (await res.json()) as unknown;
-  return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  return isRow(data) ? data : null;
 }
 
 /** EAN/UPC: однакові в обох мережах. Пошук Сільпо за ним віддає рівно цей товар. */
@@ -406,19 +402,13 @@ export async function lookupSilpoVariantsBatch(
     unique.set(silpoLookupKey({ ...item, query }), { ...item, query });
   }
 
-  const queue = [...unique.entries()];
-  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
-    while (queue.length) {
-      const next = queue.shift();
-      if (!next) return;
-      try {
-        out.set(next[0], await lookupOne(next[1], limitPerQuery));
-      } catch {
-        // left out of the map
-      }
+  await mapLimit([...unique.entries()], 4, async ([key, item]) => {
+    try {
+      out.set(key, await lookupOne(item, limitPerQuery));
+    } catch {
+      // left out of the map
     }
   });
-  await Promise.all(workers);
   return out;
 }
 

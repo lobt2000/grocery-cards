@@ -16,7 +16,6 @@ export const tn = {
     listHint: 'Торкніться, щоб змінити або вимкнути',
   },
   notify: {
-    sectionTitle: 'Сповіщення про акції',
     collapsed: (on: number, total: number) => `Сповіщення · ${on} з ${total}`,
     immediate: 'Миттєві при зміні ціни',
     digest: 'Ранкове зведення (~09:00)',

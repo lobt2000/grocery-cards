@@ -1,3 +1,9 @@
+export type JsonRow = Record<string, unknown>;
+
+/** Plain JSON object (not null, not an array). */
+export const isRow = (v: unknown): v is JsonRow =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
 /** Collect arrays nested under common API wrapper keys (depth-limited). */
 export function collectArrays(root: unknown, depth = 0): unknown[][] {
   if (depth > 4 || root == null) return [];

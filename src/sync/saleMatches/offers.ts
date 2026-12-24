@@ -25,19 +25,12 @@ function fromProposal(store: StoreId, o: { title: string; raw?: unknown }): Offe
   };
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /**
  * `failedStores`: logged-in stores where every offer source threw — their sales are unknown,
  * not ended (the notification diff must not treat them as "sale over").
  */
-export async function fetchOffers(): Promise<{
-  offers: Offer[];
-  notes: string[];
-  failedStores: StoreId[];
-}> {
+export async function fetchOffers(): Promise<{ offers: Offer[]; failedStores: StoreId[] }> {
   const offers: Offer[] = [];
-  const notes: string[] = [];
   const failedStores: StoreId[] = [];
 
   if (await secrets.getSilpoAccessToken()) {
@@ -45,10 +38,9 @@ export async function fetchOffers(): Promise<{
     try {
       const promos = await fetchSilpoProposals();
       offers.push(...promos.map((o) => fromProposal('silpo', o)));
-      notes.push(`Silpo personal ${promos.length}`);
       silpoOk += 1;
-    } catch (e) {
-      notes.push(`Silpo personal: ${message(e)}`);
+    } catch {
+      // counted below
     }
 
     try {
@@ -68,28 +60,21 @@ export async function fetchOffers(): Promise<{
           promos: p.promos,
         });
       }
-      notes.push(`Silpo promo products ${products.length}`);
       silpoOk += 1;
-    } catch (e) {
-      notes.push(`Silpo promotions: ${message(e)}`);
+    } catch {
+      // counted below
     }
     if (silpoOk === 0) failedStores.push('silpo');
-  } else {
-    notes.push('Silpo: not logged in');
   }
 
   if (await getAtbBearer()) {
     try {
       const atb = await fetchAtbProposals();
       offers.push(...atb.map((o) => fromProposal('atb', o)));
-      notes.push(`ATB actions ${atb.length}`);
-    } catch (e) {
-      notes.push(`ATB: ${message(e)}`);
+    } catch {
       failedStores.push('atb');
     }
-  } else {
-    notes.push('ATB: not logged in');
   }
 
-  return { offers, notes, failedStores };
+  return { offers, failedStores };
 }

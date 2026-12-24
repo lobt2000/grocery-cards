@@ -6,11 +6,11 @@ function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-/** «о 14:32» / «вчора о 21:05» / «20.12 о 09:05»; null when unknown. */
-export function formatClock(ts: number | null, now: Date): string | null {
+/** «о 14:32» / «вчора о 21:05» / «20.12 о 09:05»; without «о» when `withAt` is false; null when unknown. */
+export function formatClock(ts: number | null, now: Date, withAt = true): string | null {
   if (ts == null || !Number.isFinite(ts)) return null;
   const d = new Date(ts);
-  const time = `о ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const time = `${withAt ? 'о ' : ''}${pad(d.getHours())}:${pad(d.getMinutes())}`;
   if (sameDay(d, now)) return time;
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   if (sameDay(d, yesterday)) return `вчора ${time}`;

@@ -4,7 +4,7 @@ import { refreshFailedText } from '../components/proposals/display';
 import {
   applyFlagAction,
   createGeneration,
-  overridesFromLinks,
+  applyLinks,
   pickKey,
   verdictKey,
   type FlagAction,
@@ -182,8 +182,7 @@ export function useProposals() {
       const norms = [...new Set(saved.matches.flatMap((m) => (m.itemNorm ? [m.itemNorm] : [])))];
       const links = await getProductLinks(norms).catch(() => []);
       if (builtAtRef.current != null) return;
-      setOverrides((prev) => new Map([...overridesFromLinks(links), ...prev]));
-      setMatches(saved.matches);
+      setMatches(applyLinks(saved.matches, links));
       markBuilt(saved.builtAt);
     })();
     void savedLoad.current.then(() => {
