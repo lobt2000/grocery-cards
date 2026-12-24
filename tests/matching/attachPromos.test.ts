@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildAtbPromoIndex,
+  dropEndedTags,
   silpoPromoTargets,
   withMatchPromos,
   withPricePromos,
   type PromoSources,
 } from '../../src/sync/saleMatches/attachPromos';
+import { dropExpired } from '../../src/components/proposals/logic';
 import type { CatalogVariant, OftenBuyPrice, PromoTag, SaleMatch } from '../../src/sync/saleMatches/types';
 
 const tag = (key: string, patch: Partial<PromoTag> = {}): PromoTag => ({
@@ -84,4 +86,24 @@ test('targets: only on-sale Silpo ids with tags, deduped, capped', () => {
   ];
   assert.deepEqual(silpoPromoTargets(rows, []), ['922210', '333']);
   assert.deepEqual(silpoPromoTargets(rows, [], 1), ['922210']);
+});
+
+test('an old cached tag that already ended does not hide a sale the scan still sees', () => {
+  const ended = tag('atb:547', { endDate: '2026-12-20' });
+  const stale: PromoSources = { silpo: new Map([['922210', [ended]]]), atb: { '333': [ended] } };
+  const m = sale({
+    atbOnSale: true,
+    atbProductId: '333',
+    atbPriceCents: 3000,
+    silpoOnSale: true,
+    silpoProductId: '922210',
+    silpoPriceCents: 4000,
+  });
+  const src = dropEndedTags(stale, '2026-12-24');
+  const [row] = dropExpired(withMatchPromos([m], src), '2026-12-24');
+  assert.equal(row?.atbOnSale, true);
+  assert.equal(row?.silpoOnSale, true);
+  // a tag still running is kept
+  const live = dropEndedTags({ silpo: new Map(), atb: { '333': [tag('atb:547', { endDate: '2026-12-30' })] } }, '2026-12-24');
+  assert.equal(live.atb['333'].length, 1);
 });

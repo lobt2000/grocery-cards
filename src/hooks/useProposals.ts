@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { refreshFailedText } from '../components/proposals/display';
 import {
   applyFlagAction,
   createGeneration,
+  overridesFromLinks,
   pickKey,
   verdictKey,
   type FlagAction,
@@ -18,12 +20,14 @@ import {
   toggleItemStar,
   type ItemStat,
 } from '../db/frequency';
-import { setProductLink } from '../db/productLinks';
+import { dayKey } from '../db/insightsMath';
+import { getProductLinks, setProductLink } from '../db/productLinks';
 import { tn } from '../i18n/notify';
 import { t } from '../i18n/uk';
 import { runSaleNotifyCycle } from '../notifications/runner';
 import {
   buildSaleMatches,
+  dropEndedTags,
   fillOftenBuyPrices,
   loadAtbPromoIndex,
   loadCachedOftenBuyPrices,
@@ -38,7 +42,6 @@ import {
   type SaleMatch,
 } from '../sync/saleMatches';
 
-const errorText = (e: unknown) => t.proposals.scanFailed(e instanceof Error ? e.message : String(e));
 
 export function useProposals() {
   const [matches, setMatches] = useState<SaleMatch[]>([]);
@@ -122,8 +125,8 @@ export function useProposals() {
         if (!priceRun.isCurrent(id)) return;
         applyPrices(rows);
       } while (pricingAgainRef.current && priceRun.isCurrent(id));
-    } catch (e) {
-      if (priceRun.isCurrent(id)) setMsg(errorText(e));
+    } catch {
+      if (priceRun.isCurrent(id)) setMsg(refreshFailedText(pricedRef.current.size > 0));
     } finally {
       if (priceRun.isCurrent(id)) {
         pricingRef.current = false;
@@ -159,8 +162,8 @@ export function useProposals() {
           : null,
       );
       await loadLocal();
-    } catch (e) {
-      if (priceRun.isCurrent(id)) setMsg(errorText(e));
+    } catch {
+      if (priceRun.isCurrent(id)) setMsg(refreshFailedText(builtAtRef.current != null));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -172,12 +175,17 @@ export function useProposals() {
    * список старший за 6 год або його нема — оновити у фоні; список лишається на екрані.
    */
   const ensureSales = useCallback(() => {
-    savedLoad.current ??= loadSavedSaleMatches().then((saved) => {
-      if (saved && builtAtRef.current == null) {
-        setMatches(saved.matches);
-        markBuilt(saved.builtAt);
-      }
-    });
+    savedLoad.current ??= (async () => {
+      const saved = await loadSavedSaleMatches();
+      if (!saved) return;
+      // Built before later ✓/✗ taps: apply the stored verdicts before showing it.
+      const norms = [...new Set(saved.matches.flatMap((m) => (m.itemNorm ? [m.itemNorm] : [])))];
+      const links = await getProductLinks(norms).catch(() => []);
+      if (builtAtRef.current != null) return;
+      setOverrides((prev) => new Map([...overridesFromLinks(links), ...prev]));
+      setMatches(saved.matches);
+      markBuilt(saved.builtAt);
+    })();
     void savedLoad.current.then(() => {
       if (shouldAutoRefresh(builtAtRef.current, new Date())) void scanOffers();
     });
@@ -194,7 +202,8 @@ export function useProposals() {
           loadSilpoPromoDetails(silpoPromoTargets(matches, oftenPrices.values())),
         ]);
         if (!promoRun.isCurrent(id)) return;
-        const src = { atb, silpo };
+        // An old cache (store unreachable) may hold dates that already passed: never attach them.
+        const src = dropEndedTags({ atb, silpo }, dayKey(new Date()));
         // Same objects when nothing changed, so the effect settles after one extra pass.
         setMatches((prev) => withMatchPromos(prev, src));
         setOftenPrices((prev) => withPricePromos(prev, src));

@@ -6,6 +6,7 @@ import type {
   SaleMatch,
   StoreId,
 } from '../../sync/saleMatches/types';
+import type { ProductLink } from '../../sync/saleMatches/links';
 import { allDatedTagsEnded, isOnlineOnly } from '../../sync/saleMatches/promos';
 import { compareOftenBuy } from '../../util/oftenBuyScore';
 
@@ -49,6 +50,11 @@ export function effectiveVerdict(
     if (overrides.has(key)) return overrides.get(key) ?? null;
   }
   return confirmed ? 'confirmed' : null;
+}
+
+/** Збережені вердикти (✓/✗) як overrides: збережений список акцій будувався до них. */
+export function overridesFromLinks(links: readonly ProductLink[]): Map<string, Verdict> {
+  return new Map(links.map((l) => [verdictKey(l.itemNorm, l.store, l.externalKey), l.verdict]));
 }
 
 export function isMaybeMatch(confidence: number | null | undefined, verdict: Verdict): boolean {

@@ -1,6 +1,7 @@
 export { invalidateOftenBuyCache } from '../db/oftenBuyCache';
 export { buildSaleMatches } from './saleMatches/build';
 export {
+  dropEndedTags,
   silpoPromoTargets,
   withMatchPromos,
   withPricePromos,

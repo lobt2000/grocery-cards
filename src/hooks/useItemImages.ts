@@ -6,14 +6,22 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { getDb } from '../db/database';
 import { loadItemImages, needsImageLookup, type ImageEntry } from '../db/itemImages';
-import { lookupItemImages, recordItemImages, type ItemImageRow } from '../sync/itemImages';
+import {
+  lookupItemImages,
+  prioritizeQueue,
+  recordItemImages,
+  type ItemImageRow,
+} from '../sync/itemImages';
 import type { MatchItem } from '../sync/saleMatches/types';
 
 const BATCH = 8;
 
 export function useItemImages(): {
   images: ReadonlyMap<string, string | null>;
+  /** Для списків, що не прокручуються далеко («Часто», «Акції»). */
   ensure: (items: MatchItem[]) => void;
+  /** Видимі рядки «Мої»: ідуть першими; прокручені повз — випадають із черги. */
+  ensureVisible: (items: MatchItem[]) => void;
 } {
   const [images, setImages] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   /** Names already read from the DB (and queued if needed) this session. */
@@ -21,6 +29,9 @@ export function useItemImages(): {
   /** Names whose network lookup failed; offered again when the screen regains focus. */
   const failed = useRef(new Set<string>());
   const queue = useRef<MatchItem[]>([]);
+  /** Queued from scrolling; dropped from the queue once off screen. */
+  const fromView = useRef(new Set<string>());
+  const visibleNow = useRef<ReadonlySet<string>>(new Set());
   const focused = useRef(false);
   const running = useRef(false);
 
@@ -44,6 +55,7 @@ export function useItemImages(): {
     try {
       while (focused.current && queue.current.length) {
         const batch = queue.current.splice(0, BATCH);
+        for (const item of batch) fromView.current.delete(item.norm_name);
         const rows = await lookupItemImages(batch);
         await recordItemImages(rows);
         merge(rows);
@@ -57,11 +69,15 @@ export function useItemImages(): {
     }
   }, [merge]);
 
-  const ensure = useCallback(
-    (items: MatchItem[]) => {
+  /** Reads saved pictures for new items and queues the ones still to look up. */
+  const load = useCallback(
+    (items: MatchItem[], visibleOnly: boolean) => {
       const fresh = items.filter((i) => !known.current.has(i.norm_name));
       if (!fresh.length) return;
-      for (const i of fresh) known.current.add(i.norm_name);
+      for (const i of fresh) {
+        known.current.add(i.norm_name);
+        if (visibleOnly) fromView.current.add(i.norm_name);
+      }
       void (async () => {
         let saved = new Map<string, ImageEntry>();
         try {
@@ -76,11 +92,41 @@ export function useItemImages(): {
           }),
         );
         const now = new Date();
-        queue.current.push(...fresh.filter((i) => needsImageLookup(saved.get(i.norm_name), now)));
+        const need: MatchItem[] = [];
+        for (const i of fresh) {
+          if (!needsImageLookup(saved.get(i.norm_name), now)) {
+            fromView.current.delete(i.norm_name);
+          } else if (visibleOnly && !visibleNow.current.has(i.norm_name)) {
+            // scrolled past while reading the DB: forget it, it comes back when visible again
+            fromView.current.delete(i.norm_name);
+            known.current.delete(i.norm_name);
+          } else {
+            need.push(i);
+          }
+        }
+        if (visibleOnly) queue.current.unshift(...need);
+        else queue.current.push(...need);
         void pump();
       })();
     },
     [merge, pump],
+  );
+
+  const ensure = useCallback((items: MatchItem[]) => load(items, false), [load]);
+
+  const ensureVisible = useCallback(
+    (items: MatchItem[]) => {
+      const visible = new Set(items.map((i) => i.norm_name));
+      visibleNow.current = visible;
+      const next = prioritizeQueue(queue.current, visible, fromView.current);
+      queue.current = next.queue;
+      for (const name of next.dropped) {
+        fromView.current.delete(name);
+        known.current.delete(name);
+      }
+      load(items, true);
+    },
+    [load],
   );
 
   useFocusEffect(
@@ -95,5 +141,5 @@ export function useItemImages(): {
     }, [pump]),
   );
 
-  return { images, ensure };
+  return { images, ensure, ensureVisible };
 }

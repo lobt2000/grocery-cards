@@ -1,5 +1,6 @@
 /** Тексти карток «Пропозиції»: чисті функції без react-native, покриті тестами. */
 import { addDays, dayKey } from '../../db/insightsMath';
+import { t } from '../../i18n/uk';
 import type { PromoTag } from '../../sync/saleMatches/types';
 import { pluralUk } from '../../util/plural';
 import { formatMoneyUah } from '../../util/units';
@@ -12,6 +13,11 @@ const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 'YYYY-MM-DD' → 'DD.MM'. */
 const dayMonth = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}`;
+
+/** Простий рядок замість тексту помилки (англійською, технічного). */
+export function refreshFailedText(hasData: boolean): string {
+  return hasData ? t.proposals.scanFailedKeep : t.proposals.scanFailedEmpty;
+}
 
 /** «3 покупки · востаннє 55.90 ₴» */
 export function purchasesLine(item: { receipt_count: number; last_price_cents: number | null }): string {

@@ -4,6 +4,7 @@ import {
   discountPercent,
   promoDateText,
   purchasesLine,
+  refreshFailedText,
   soonestTag,
   updatedText,
 } from '../../src/components/proposals/display';
@@ -60,4 +61,9 @@ test('updated text', () => {
   assert.equal(updatedText(new Date(2026, 11, 21, 9, 5).toISOString(), now), 'Оновлено 21.12 09:05');
   assert.equal(updatedText(null, now), null);
   assert.equal(updatedText('garbage', now), null);
+});
+
+test('a failed refresh is a plain line, never the raw error', () => {
+  assert.equal(refreshFailedText(true), 'Не вдалося оновити — показую попередні дані');
+  assert.equal(refreshFailedText(false), 'Не вдалося оновити. Перевірте інтернет і спробуйте ще раз');
 });

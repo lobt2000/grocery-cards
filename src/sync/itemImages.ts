@@ -12,28 +12,67 @@ import type { CatalogHit, MatchItem, SaleMatch } from './saleMatches/types';
 
 export type ItemImageRow = { normName: string; url: string | null };
 
-export function firstImage(ranked: readonly CatalogHit[]): string | null {
-  return ranked.find((h) => h.imageUrl)?.imageUrl ?? null;
+export function firstImage(ranked: readonly CatalogHit[], exactOnly = false): string | null {
+  return ranked.find((h) => h.imageUrl && !(exactOnly && h.substitute))?.imageUrl ?? null;
 }
 
-/** На товар: перша картинка з Сільпо, інакше з АТБ, інакше з рядка акції. */
+/** Точний товар Сільпо, точний АТБ; товар іншої марки — лише якщо точного нема ніде. */
+export function pickItemImage(
+  silpo: readonly CatalogHit[],
+  atb: readonly CatalogHit[],
+): string | null {
+  return firstImage(silpo, true) ?? firstImage(atb, true) ?? firstImage(silpo) ?? firstImage(atb);
+}
+
+/** Те саме для сторін рядка акції (чи слотів «Часто»). */
+export function pickSideImage(
+  silpo: { url: string | null; substitute?: boolean },
+  atb: { url: string | null; substitute?: boolean },
+): string | null {
+  return (
+    (silpo.substitute ? null : silpo.url) ?? (atb.substitute ? null : atb.url) ?? silpo.url ?? atb.url
+  );
+}
+
+/** На товар: точний товар (Сільпо, потім АТБ), інакше іншої марки, інакше з рядка акції. */
 export function imagesFromCatalog(
   catalog: CatalogResults,
   matches: readonly SaleMatch[] = [],
 ): { normName: string; url: string }[] {
   const out = new Map<string, string>();
-  for (const store of ['silpo', 'atb'] as const) {
-    for (const [normName, ranked] of catalog[store]) {
-      if (out.has(normName)) continue;
-      const url = firstImage(ranked);
-      if (url) out.set(normName, url);
-    }
+  const names = new Set([...catalog.silpo.keys(), ...catalog.atb.keys()]);
+  for (const normName of names) {
+    const url = pickItemImage(catalog.silpo.get(normName) ?? [], catalog.atb.get(normName) ?? []);
+    if (url) out.set(normName, url);
   }
   for (const m of matches) {
-    const url = m.silpoImageUrl ?? m.atbImageUrl;
+    const url = pickSideImage(
+      { url: m.silpoImageUrl, substitute: m.silpoSubstitute },
+      { url: m.atbImageUrl, substitute: m.atbSubstitute },
+    );
     if (m.itemNorm && url && !out.has(m.itemNorm)) out.set(m.itemNorm, url);
   }
   return [...out].map(([normName, url]) => ({ normName, url }));
+}
+
+/**
+ * Черга пошуку картинок: видимі рядки — наперед; ті, що прийшли з прокрутки (`fromView`) і вже
+ * не видимі, викидаються (повернуться в чергу, коли знову з'являться).
+ */
+export function prioritizeQueue<T extends { norm_name: string }>(
+  queue: readonly T[],
+  visible: ReadonlySet<string>,
+  fromView: ReadonlySet<string>,
+): { queue: T[]; dropped: string[] } {
+  const front: T[] = [];
+  const rest: T[] = [];
+  const dropped: string[] = [];
+  for (const item of queue) {
+    if (visible.has(item.norm_name)) front.push(item);
+    else if (fromView.has(item.norm_name)) dropped.push(item.norm_name);
+    else rest.push(item);
+  }
+  return { queue: [...front, ...rest], dropped };
 }
 
 /** Зберігає картинки; ніколи не кидає (це лише прикраса). */
@@ -55,7 +94,7 @@ export async function lookupItemImages(items: MatchItem[]): Promise<ItemImageRow
   if (!items.length) return [];
   const links = buildLinkIndex([]);
   const ranked = (item: MatchItem, hits: readonly Omit<CatalogHit, 'store'>[], store: CatalogHit['store']) =>
-    firstImage(rankHits(item, hits.map((h) => ({ ...h, store })), links));
+    rankHits(item, hits.map((h) => ({ ...h, store })), links);
 
   const lookups = items.map((item) => ({
     query: lookupQueryForStore(item.display_name, 'silpo').query,
@@ -69,23 +108,27 @@ export async function lookupItemImages(items: MatchItem[]): Promise<ItemImageRow
   }
 
   const out: ItemImageRow[] = [];
-  const rest: { item: MatchItem; silpoFailed: boolean }[] = [];
+  const rest: { item: MatchItem; silpoHits: CatalogHit[] | null }[] = [];
   items.forEach((item, i) => {
     const hits = silpo.get(silpoLookupKey(lookups[i]));
-    const url = hits ? ranked(item, hits, 'silpo') : null;
-    if (url) out.push({ normName: item.norm_name, url });
-    else rest.push({ item, silpoFailed: !hits });
+    const silpoHits = hits ? ranked(item, hits, 'silpo') : null;
+    const exact = silpoHits ? firstImage(silpoHits, true) : null;
+    // Only an exact Silpo product settles it; otherwise ATB may have the item itself
+    if (exact) out.push({ normName: item.norm_name, url: exact });
+    else rest.push({ item, silpoHits });
   });
 
-  await mapLimit(rest, 3, async ({ item, silpoFailed }) => {
+  await mapLimit(rest, 3, async ({ item, silpoHits }) => {
+    let atbHits: CatalogHit[] | null = null;
     try {
       const hits = await lookupAtbVariants(lookupQueryForStore(item.display_name, 'atb').query, 6);
-      const url = ranked(item, hits, 'atb');
-      if (url) out.push({ normName: item.norm_name, url });
-      else if (!silpoFailed) out.push({ normName: item.norm_name, url: null });
+      atbHits = ranked(item, hits, 'atb');
     } catch {
-      // omitted: retried later
+      // ATB failed: a Silpo lookalike still beats nothing; otherwise retried later
     }
+    const url = pickItemImage(silpoHits ?? [], atbHits ?? []);
+    if (url) out.push({ normName: item.norm_name, url });
+    else if (silpoHits && atbHits) out.push({ normName: item.norm_name, url: null });
   });
   return out;
 }

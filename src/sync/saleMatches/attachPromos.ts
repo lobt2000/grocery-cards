@@ -3,7 +3,7 @@
  * індекс груп АТБ (за кодом товару). Чиста логіка; незмінені рядки лишаються тими самими
  * об'єктами (memo в списку).
  */
-import { atbActionTag, atbProductTags, mergeTags } from './promos';
+import { atbActionTag, atbProductTags, isTagEnded, mergeTags } from './promos';
 import type { AtbAction, CatalogVariant, OftenBuyPrice, PromoTag, SaleMatch, StoreId } from './types';
 
 export type PromoSources = {
@@ -37,6 +37,18 @@ export function buildAtbPromoIndex(
     }
   }
   return out;
+}
+
+/**
+ * Без тегів, що вже закінчились: старий кеш (мережа недоступна) не має ховати акцію, яку
+ * скан бачить зараз.
+ */
+export function dropEndedTags(src: PromoSources, today: string): PromoSources {
+  const live = (tags: PromoTag[]) => tags.filter((t) => !isTagEnded(t, today));
+  return {
+    silpo: new Map([...src.silpo].map(([id, tags]) => [id, live(tags)])),
+    atb: Object.fromEntries(Object.entries(src.atb).map(([code, tags]) => [code, live(tags)])),
+  };
 }
 
 const variantOnSale = (v: CatalogVariant) =>

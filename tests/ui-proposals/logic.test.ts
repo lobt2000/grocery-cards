@@ -11,6 +11,7 @@ import {
   dropExpired,
   effectiveVerdict,
   filterSales,
+  overridesFromLinks,
   isMaybeMatch,
   saveLine,
   verdictKey,
@@ -257,4 +258,15 @@ test('in-store filter drops online-only sales, keeps app sales', () => {
 test('savings line says when the cheapest sale is online only', () => {
   const m = match({ atbOnSale: false, silpoPromos: [onlineTag] });
   assert.match(saveLine(m) ?? '', /у Сільпо \(лише онлайн\)/);
+});
+
+test('saved list: match verdicts from product links apply after a restart', () => {
+  const ov = overridesFromLinks([
+    { itemNorm: 'молоко', store: 'silpo', externalKey: 's1', verdict: 'rejected' },
+    { itemNorm: 'молоко', store: 'atb', externalKey: 'a1', verdict: 'confirmed' },
+  ]);
+  const [row] = visibleSales([match()], ov);
+  assert.equal(row.silpoOnSale, false);
+  assert.equal(row.atbOnSale, true);
+  assert.equal(effectiveVerdict(ov, 'молоко', 'atb', 'a1', false), 'confirmed');
 });

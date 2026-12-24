@@ -33,6 +33,7 @@ import { StatusRow } from '../components/proposals/StatusRow';
 import { styles } from '../components/proposals/styles';
 import { Toast } from '../components/proposals/Toast';
 import { useItemImages } from '../hooks/useItemImages';
+import { pickSideImage } from '../sync/itemImages';
 import { usePriceAlerts } from '../hooks/usePriceAlerts';
 import { useProposals } from '../hooks/useProposals';
 import type { ItemStat } from '../db/frequency';
@@ -89,7 +90,7 @@ export function ProposalsScreen() {
     builtAt,
     loadOftenPrices,
   } = useProposals();
-  const { images, ensure } = useItemImages();
+  const { images, ensure, ensureVisible } = useItemImages();
   const [filter, setFilter] = useState<SalesFilter>(ALL_SALES);
   const priceAlerts = usePriceAlerts(showToast);
   const { alertFor, open: openAlert } = priceAlerts;
@@ -145,12 +146,13 @@ export function ProposalsScreen() {
     const norms = new Set(sales.map((m) => m.itemNorm));
     ensure(allItems.filter((i) => norms.has(i.norm_name)));
   }, [sales, allItems, ensure]);
-  const ensureRef = useRef(ensure);
+  const ensureVisibleRef = useRef(ensureVisible);
   useEffect(() => {
-    ensureRef.current = ensure;
-  }, [ensure]);
+    ensureVisibleRef.current = ensureVisible;
+  }, [ensureVisible]);
   // FlatList rejects a new callback or config after the first render, so both are created once.
-  const [viewability] = useState(() => ({ itemVisiblePercentThreshold: 30 }));
+  // minimumViewTime: a fast fling doesn't queue every row it passes.
+  const [viewability] = useState(() => ({ itemVisiblePercentThreshold: 30, minimumViewTime: 400 }));
   const [onViewableItemsChanged] = useState(
     () =>
       ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
@@ -158,7 +160,8 @@ export function ProposalsScreen() {
           const row = v.item as Row | undefined;
           return row?.type === 'mine' ? [row.item] : [];
         });
-        if (items.length) ensureRef.current(items);
+        // Called with [] on other tabs too, so «Мої» rows still queued are dropped.
+        ensureVisibleRef.current(items);
       },
   );
 
@@ -170,8 +173,10 @@ export function ProposalsScreen() {
         match,
         imageUrl:
           (match.itemNorm ? images.get(match.itemNorm) : null) ??
-          match.silpoImageUrl ??
-          match.atbImageUrl,
+          pickSideImage(
+            { url: match.silpoImageUrl, substitute: match.silpoSubstitute },
+            { url: match.atbImageUrl, substitute: match.atbSubstitute },
+          ),
       }));
     }
     if (tab === 'often') {
@@ -186,15 +191,20 @@ export function ProposalsScreen() {
           silpo,
           atb,
           bestShop: price?.bestShop ?? null,
-          imageUrl: images.get(item.norm_name) ?? silpo.imageUrl ?? atb.imageUrl,
+          imageUrl:
+            images.get(item.norm_name) ??
+            pickSideImage(
+              { url: silpo.imageUrl, substitute: silpo.substitute },
+              { url: atb.imageUrl, substitute: atb.substitute },
+            ),
         };
       });
     }
     return filterItems(allItems, query).map((item) => {
       const price = oftenPrices.get(item.norm_name);
-      const image = [...(price?.silpoVariants ?? []), ...(price?.atbVariants ?? [])].find(
-        (v) => v.imageUrl,
-      );
+      const variants = [...(price?.silpoVariants ?? []), ...(price?.atbVariants ?? [])];
+      const image =
+        variants.find((v) => v.imageUrl && !v.substitute) ?? variants.find((v) => v.imageUrl);
       return {
         type: 'mine',
         key: `mine|${item.norm_name}`,

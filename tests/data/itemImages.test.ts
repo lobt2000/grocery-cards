@@ -7,7 +7,7 @@ import { loadItemImages, needsImageLookup, saveItemImages } from '../../src/db/i
 import { migrate } from '../../src/db/migrations';
 import type { CatalogResults } from '../../src/sync/saleMatches/catalogProbe';
 import type { CatalogHit, SaleMatch } from '../../src/sync/saleMatches/types';
-import { imagesFromCatalog } from '../../src/sync/itemImages';
+import { imagesFromCatalog, prioritizeQueue } from '../../src/sync/itemImages';
 import { openDb } from './sqliteAdapter';
 
 async function fresh() {
@@ -69,4 +69,36 @@ test('pictures from catalog: a sale row image fills an item the catalog missed',
     atbImageUrl: 'https://a/3.png',
   } as unknown as SaleMatch;
   assert.deepEqual(imagesFromCatalog(catalog, [match]), [{ normName: 'сир', url: 'https://a/3.png' }]);
+});
+
+test('pictures: an exact ATB product beats a Silpo other-brand lookalike', () => {
+  const sub = { ...hit('silpo', 'https://s/sub.png'), substitute: true } as CatalogHit;
+  const catalog: CatalogResults = {
+    silpo: new Map([['ковбаса', [sub]], ['сирок', [sub]]]),
+    atb: new Map([['ковбаса', [hit('atb', 'https://a/own.png')]]]),
+  };
+  assert.deepEqual(imagesFromCatalog(catalog), [
+    { normName: 'ковбаса', url: 'https://a/own.png' },
+    // nothing exact anywhere: the lookalike is still better than a letter
+    { normName: 'сирок', url: 'https://s/sub.png' },
+  ]);
+});
+
+const queued = (name: string) => ({
+  norm_name: name,
+  display_name: name,
+  product_key: null,
+  receipt_count: 1,
+  silpo_count: 0,
+  atb_count: 0,
+});
+
+test('picture queue: rows scrolled past are dropped, visible rows go first', () => {
+  const { queue, dropped } = prioritizeQueue(
+    [queued('a'), queued('b'), queued('c')],
+    new Set(['c']),
+    new Set(['a', 'c']),
+  );
+  assert.deepEqual(queue.map((i) => i.norm_name), ['c', 'b']);
+  assert.deepEqual(dropped, ['a']);
 });
