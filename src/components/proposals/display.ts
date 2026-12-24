@@ -54,3 +54,15 @@ export function updatedText(builtAt: string | null, now: Date): string | null {
   const clock = builtAt ? formatClock(Date.parse(builtAt), now, false) : null;
   return clock && `Оновлено ${clock}`;
 }
+
+/** Рядок стану «Акцій». Перший пошук без збереженого списку — «Шукаю акції…», а не «0 акцій». */
+export function salesStatusText(builtAt: string | null, count: number, busy: boolean, now: Date): string {
+  if (busy && !builtAt && count === 0) return t.proposals.firstScan;
+  return [updatedText(builtAt, now), t.proposals.salesCount(count)].filter(Boolean).join(' · ');
+}
+
+/** Порожні «Акції»: усе сховав фільтр; ще шукаємо; або справді нема. */
+export function salesEmptyText(busy: boolean, anySales: boolean): string {
+  if (anySales) return t.proposals.nothingFiltered;
+  return busy ? t.proposals.scanningSales : t.proposals.emptySales;
+}

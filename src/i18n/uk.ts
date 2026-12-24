@@ -196,6 +196,8 @@ export const t = {
     tabOften: (n: number) => `Часто купую (${n})`,
     refresh: 'Оновити',
     refreshing: 'Оновлюю…',
+    firstScan: 'Шукаю акції…',
+    scanningSales: 'Шукаю акції в Сільпо та АТБ… Це може тривати кілька хвилин.',
     salesCount: (n: number) => `${n} ${pluralUk(n, ['акція', 'акції', 'акцій'])}`,
     filterAll: 'Усі',
     filterInStore: 'У магазині',

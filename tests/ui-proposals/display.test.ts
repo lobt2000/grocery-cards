@@ -5,6 +5,8 @@ import {
   promoDateText,
   purchasesLine,
   refreshFailedText,
+  salesEmptyText,
+  salesStatusText,
   soonestTag,
   updatedText,
 } from '../../src/components/proposals/display';
@@ -66,4 +68,20 @@ test('updated text', () => {
 test('a failed refresh is a plain line, never the raw error', () => {
   assert.equal(refreshFailedText(true), 'Не вдалося оновити — показую попередні дані');
   assert.equal(refreshFailedText(false), 'Не вдалося оновити. Перевірте інтернет і спробуйте ще раз');
+});
+
+test('salesStatusText: the first scan says it is searching, not «0 акцій»', () => {
+  const now = new Date(2026, 11, 24, 15, 0);
+  assert.equal(salesStatusText(null, 0, true, now), 'Шукаю акції…');
+  assert.equal(salesStatusText(null, 0, false, now), '0 акцій');
+  const saved = new Date(2026, 11, 24, 14, 48).toISOString();
+  assert.equal(salesStatusText(saved, 41, true, now), 'Оновлено 14:48 · 41 акція');
+  assert.equal(salesStatusText(saved, 0, true, now), 'Оновлено 14:48 · 0 акцій');
+});
+
+test('salesEmptyText: searching, nothing found, or hidden by the filter', () => {
+  assert.equal(salesEmptyText(true, false), 'Шукаю акції в Сільпо та АТБ… Це може тривати кілька хвилин.');
+  assert.match(salesEmptyText(false, false), /^Поки немає акцій/);
+  assert.equal(salesEmptyText(true, true), 'Немає акцій за цим фільтром');
+  assert.equal(salesEmptyText(false, true), 'Немає акцій за цим фільтром');
 });

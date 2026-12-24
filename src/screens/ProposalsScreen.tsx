@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AlternativesSheet, type PickerState } from '../components/proposals/AlternativesSheet';
-import { updatedText } from '../components/proposals/display';
+import { salesEmptyText, salesStatusText, updatedText } from '../components/proposals/display';
 import {
   applyPicks,
   dropExpired,
@@ -79,7 +79,6 @@ export function ProposalsScreen() {
     busy,
     pricingBusy,
     msg,
-    setMsg,
     overrides,
     toast,
     hideToast,
@@ -265,7 +264,7 @@ export function ProposalsScreen() {
                 m.atbExternalKey,
                 m.atbConfirmed,
               )}
-              onCopied={setMsg}
+              onCopied={showToast}
               onVerdict={onVerdict}
               onPick={pickFromSale}
               alertCents={alertFor(m)}
@@ -283,7 +282,7 @@ export function ProposalsScreen() {
               atb={row.atb}
               bestShop={row.bestShop}
               pricingBusy={pricingBusy}
-              onCopied={setMsg}
+              onCopied={showToast}
               onVerdict={onVerdict}
               onPick={pickFromOften}
               onBookmark={onBookmark}
@@ -292,7 +291,7 @@ export function ProposalsScreen() {
           );
         case 'mine':
           return (
-            <MineRow item={row.item} imageUrl={row.imageUrl} onCopied={setMsg} onStar={onStar} />
+            <MineRow item={row.item} imageUrl={row.imageUrl} onCopied={showToast} onStar={onStar} />
           );
       }
     },
@@ -300,7 +299,7 @@ export function ProposalsScreen() {
       today,
       overrides,
       pricingBusy,
-      setMsg,
+      showToast,
       onVerdict,
       pickFromSale,
       pickFromOften,
@@ -318,7 +317,7 @@ export function ProposalsScreen() {
     mine: t.proposals.tabMine(allItems.length),
   };
   const emptyText: Record<Tab, string> = {
-    sales: sales.length ? t.proposals.nothingFiltered : t.proposals.emptySales,
+    sales: salesEmptyText(busy, sales.length > 0),
     often: t.proposals.emptyOften,
     mine: allItems.length ? t.proposals.nothingFound : t.proposals.emptyMine,
   };
@@ -326,7 +325,7 @@ export function ProposalsScreen() {
   const now = new Date();
   const statusText =
     tab === 'sales'
-      ? [updatedText(builtAt, now), t.proposals.salesCount(sales.length)].filter(Boolean).join(' · ')
+      ? salesStatusText(builtAt, sales.length, busy, now)
       : pricingBusy
         ? t.proposals.pricing
         : updatedText(builtAt, now);
