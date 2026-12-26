@@ -19,9 +19,7 @@ function pickLoyaltyPayload(data: unknown): string | null {
     o.qrCode,
     o.dataMatrix,
     o.datamatrix,
-    o.clientCode,
-    o.customerCode,
-    o.memberId,
+    // Not clientCode / customerCode / memberId: internal ids, a till can't read them.
   ];
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim().length >= 4) return c.trim();
@@ -38,8 +36,8 @@ function pickLoyaltyPayload(data: unknown): string | null {
 
 /**
  * Official till QR comes from wallet-prod pin API (rotating barcode).
- * Fallback: UserInfo fields, then keep any existing paste.
- * `fresh` is false when the code is only the previously cached one.
+ * If it fails the saved code stays; UserInfo card fields are used only when nothing is saved.
+ * `fresh` is true only for a code the wallet has just returned.
  */
 export async function fetchAtbLoyaltyCodeWithFreshness(): Promise<{
   code: string | null;
@@ -68,8 +66,9 @@ export async function fetchAtbLoyaltyCodeWithFreshness(): Promise<{
     if (res.ok && data && typeof data === 'object') {
       const result = (data as { result?: Record<string, unknown> }).result ?? (data as Record<string, unknown>);
       const barcode = result?.barcode ?? result?.barCode ?? result?.code;
-      if (typeof barcode === 'string' && barcode.trim().length >= 4) {
-        const value = barcode.trim();
+      const value =
+        typeof barcode === 'string' || typeof barcode === 'number' ? String(barcode).trim() : '';
+      if (value.length >= 4) {
         await secrets.setAtbCardPayload(value);
         return { code: value, fresh: true };
       }
@@ -77,6 +76,9 @@ export async function fetchAtbLoyaltyCodeWithFreshness(): Promise<{
   } catch {
     // fall through
   }
+
+  const saved = await secrets.getAtbCardPayload();
+  if (saved) return { code: saved, fresh: false };
 
   try {
     const res = await atbFetch(
@@ -98,14 +100,14 @@ export async function fetchAtbLoyaltyCodeWithFreshness(): Promise<{
       const payload = pickLoyaltyPayload(data);
       if (payload) {
         await secrets.setAtbCardPayload(payload);
-        return { code: payload, fresh: true };
+        return { code: payload, fresh: false };
       }
     }
   } catch {
     // optional
   }
 
-  return { code: await secrets.getAtbCardPayload(), fresh: false };
+  return { code: null, fresh: false };
 }
 
 /** Same lookup without the freshness flag (may return the cached code). */
