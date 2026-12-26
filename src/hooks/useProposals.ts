@@ -5,6 +5,7 @@ import {
   applyFlagAction,
   createGeneration,
   applyLinks,
+  keepFailedStoreSales,
   pickKey,
   verdictKey,
   type FlagAction,
@@ -158,7 +159,7 @@ export function useProposals() {
         failedStores: result.failedStores,
       }).catch(() => {});
       if (!priceRun.isCurrent(id)) return;
-      setMatches(result.matches);
+      setMatches((prev) => keepFailedStoreSales(prev, result.matches, result.failedStores));
       setPicks(new Map());
       applyPrices(result.oftenBuyPrices);
       markBuilt(new Date().toISOString());

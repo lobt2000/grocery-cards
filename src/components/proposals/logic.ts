@@ -121,6 +121,30 @@ export function applyLinks(matches: readonly SaleMatch[], links: readonly Produc
 }
 
 /**
+ * Мережа недоступна: її акції невідомі, а не закінчились, тож лишаємо попередні сторони цієї
+ * мережі. Без збоїв — той самий новий список.
+ */
+export function keepFailedStoreSales(
+  prev: readonly SaleMatch[],
+  next: SaleMatch[],
+  failedStores: readonly StoreId[],
+): SaleMatch[] {
+  if (!failedStores.length) return next;
+  const out = new Map(next.map((m) => [m.itemNorm ?? m.itemName, m]));
+  for (const old of prev) {
+    const key = old.itemNorm ?? old.itemName;
+    for (const store of failedStores) {
+      if (!old[`${store}OnSale`]) continue;
+      const row = out.get(key);
+      if (row?.[`${store}OnSale`]) continue;
+      const side = Object.fromEntries(Object.entries(old).filter(([k]) => k.startsWith(store)));
+      out.set(key, row ? { ...row, ...side, bestShop: old.bestShop } : old);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
  * Ховає відхилені сторони; картка без жодної акції зникає.
  * Незмінені рядки повертаються тим самим об'єктом (для memo).
  */

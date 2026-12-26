@@ -1,5 +1,5 @@
 /** Ціни для «Часто купую». */
-import { isJunkItemName, listOftenBuyItems } from '../../db/frequency';
+import { isJunkItemName, listItemStats, listOftenBuyItems } from '../../db/frequency';
 import { isCacheFresh, pruneOftenBuyCache, STALE_LIMIT_MS } from '../../db/oftenBuyCache';
 import { hasSalePrice } from '../../util/match';
 import { imagesFromCatalog, recordItemImages } from '../itemImages';
@@ -8,6 +8,9 @@ import { comparable } from './merge';
 import { pickBestShop, quoteOf } from './price';
 import { bestHit, toAlternatives } from './rank';
 import type { MatchItem, OftenBuyPrice, SaleMatch, StoreId } from './types';
+
+/** Скільки товарів перевіряємо на акції. */
+export const SALE_ITEMS = 100;
 
 export function buildOftenBuyPriceRows(
   items: readonly MatchItem[],
@@ -86,10 +89,12 @@ export async function loadCachedOftenBuyPrices(limit = 40): Promise<OftenBuyPric
 export async function fillOftenBuyPrices(limit = 40): Promise<OftenBuyPrice[]> {
   const items = await oftenBuyItems(limit);
   if (!items.length) return [];
-  const catalog = await probeCatalogs(items, await loadLinks(items));
+  const { catalog } = await probeCatalogs(items, await loadLinks(items));
   void recordItemImages(imagesFromCatalog(catalog));
   try {
-    await pruneOftenBuyCache(items.map((i) => i.norm_name));
+    // The sale scan caches more items than «часто купую»: keep those too.
+    const scanned = await listItemStats(SALE_ITEMS);
+    await pruneOftenBuyCache([...items, ...scanned].map((i) => i.norm_name));
   } catch {
     // stale rows are harmless
   }

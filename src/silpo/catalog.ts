@@ -1,7 +1,6 @@
 import { fetchWithTimeout } from '../util/fetchTimeout';
-import { isAuthError } from '../util/http';
 import { mapLimit } from '../util/mapLimit';
-import { isRow, pickBestObjectArray } from '../util/jsonShape';
+import { isRow } from '../util/jsonShape';
 import {
   collectProductKeys,
   extractPriceCents,
@@ -19,8 +18,7 @@ import {
   toPricePerKgCents,
   type PackInfo,
 } from '../util/units';
-import { clearSilpoContextCache, resolveSilpoContext } from './context';
-import { mcpCall } from './rpc';
+import { clearSilpoContextCache } from './context';
 
 /** Публічний каталог вітрини — без логіну (як ATB multisearch). */
 const ECOM_API = 'https://sf-ecom-api.silpo.ua/v1/uk';
@@ -319,6 +317,11 @@ export async function searchSilpoByBarcode(barcode: string): Promise<SilpoCatalo
 
 /** Stop expanding the search once this many acceptable hits are found. */
 const ENOUGH_HITS = 3;
+/**
+ * Rows per search. Silpo ranks loosely: for «Філе куряче» plain «Куряче філе» is ~30th of 167,
+ * after ready-made dishes. 100 rows are ~18 KB gzipped, still one request.
+ */
+const SEARCH_ROWS = 100;
 
 /** Основний шлях: вітринний REST без OAuth. */
 export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCatalogHit[]> {
@@ -327,11 +330,10 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
   if (exclusiveStoreForName(q) === 'atb') return [];
 
   const queries = expandSearchQueries(q, 'silpo');
-  const fetchLimit = Math.max(limit * 3, 16);
   let failure: unknown = null;
   const fetchOne = async (sq: string) => {
     try {
-      return await fetchSilpoEcomRaw(sq, fetchLimit);
+      return await fetchSilpoEcomRaw(sq, SEARCH_ROWS);
     } catch (e) {
       failure = e;
       return [] as unknown[];
@@ -348,21 +350,6 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
   // Empty because a request failed is not a real miss — callers must not cache it.
   if (!hits.length && failure) throw failure;
   return hits;
-}
-
-/** In-store promotions via MCP (потрібен логін). */
-export async function fetchSilpoPromotionProducts(limit = 80): Promise<SilpoCatalogHit[]> {
-  try {
-    const call = (tool: string, args?: Record<string, unknown>) =>
-      mcpCall(tool, args, { timeoutMs: 20_000 });
-    const ctx = await resolveSilpoContext(call);
-    const data = await call('silpo_get_promotions', { ...ctx, limit });
-    const rows = pickBestObjectArray(data);
-    return rows.map(mapProduct).filter(Boolean) as SilpoCatalogHit[];
-  } catch (e) {
-    if (isAuthError(e)) throw e;
-    return [];
-  }
 }
 
 /**

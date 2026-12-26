@@ -1,7 +1,6 @@
-/** Збір акцій і персональних пропозицій обох мереж. */
+/** Збір персональних пропозицій обох мереж. */
 import { getAtbBearer } from '../../atb/auth';
 import { fetchAtbProposals } from '../../atb/proposals';
-import { fetchSilpoPromotionProducts } from '../../silpo/catalog';
 import { fetchSilpoProposals } from '../../silpo/proposals';
 import { secrets } from '../../storage/secrets';
 import { collectProductKeys, extractPriceCents } from '../../util/match';
@@ -26,55 +25,24 @@ function fromProposal(store: StoreId, o: { title: string; raw?: unknown }): Offe
 }
 
 /**
- * `failedStores`: logged-in stores where every offer source threw — their sales are unknown,
- * not ended (the notification diff must not treat them as "sale over").
+ * Personal offers of both chains (logged in only). They carry titles, not sale prices, so a chain
+ * whose offers fail loses no sales: those come from the catalogs (see `probeCatalogs`).
  */
-export async function fetchOffers(): Promise<{ offers: Offer[]; failedStores: StoreId[] }> {
+export async function fetchOffers(): Promise<Offer[]> {
   const offers: Offer[] = [];
-  const failedStores: StoreId[] = [];
-
   if (await secrets.getSilpoAccessToken()) {
-    let silpoOk = 0;
     try {
-      const promos = await fetchSilpoProposals();
-      offers.push(...promos.map((o) => fromProposal('silpo', o)));
-      silpoOk += 1;
+      offers.push(...(await fetchSilpoProposals()).map((o) => fromProposal('silpo', o)));
     } catch {
-      // counted below
+      // catalog sales are still found
     }
-
-    try {
-      const products = await fetchSilpoPromotionProducts(100);
-      for (const p of products) {
-        offers.push({
-          store: 'silpo',
-          title: p.name,
-          productKeys: p.productKeys,
-          priceCents: p.priceCents,
-          oldPriceCents: p.oldPriceCents,
-          onSale: p.onSale,
-          byWeight: p.byWeight,
-          pricePerKgCents: p.pricePerKgCents,
-          oldPricePerKgCents: p.oldPricePerKgCents,
-          productId: p.productId,
-          promos: p.promos,
-        });
-      }
-      silpoOk += 1;
-    } catch {
-      // counted below
-    }
-    if (silpoOk === 0) failedStores.push('silpo');
   }
-
   if (await getAtbBearer()) {
     try {
-      const atb = await fetchAtbProposals();
-      offers.push(...atb.map((o) => fromProposal('atb', o)));
+      offers.push(...(await fetchAtbProposals()).map((o) => fromProposal('atb', o)));
     } catch {
-      failedStores.push('atb');
+      // catalog sales are still found
     }
   }
-
-  return { offers, failedStores };
+  return offers;
 }

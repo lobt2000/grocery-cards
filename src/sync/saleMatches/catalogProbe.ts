@@ -20,6 +20,11 @@ export type CatalogResults = Record<StoreId, Map<string, CatalogHit[]>>;
 
 const LIMIT = 6;
 
+/** Усі кандидати на акцію й «часто купую», без повторів: акції Сільпо видно лише через каталог. */
+export function itemsToProbe<T extends MatchItem>(items: readonly T[], often: readonly T[]): T[] {
+  return [...new Map([...often, ...items].map((i) => [i.norm_name, i])).values()];
+}
+
 export async function loadLinks(items: readonly MatchItem[]): Promise<LinkIndex> {
   try {
     return buildLinkIndex(await getProductLinks(items.map((i) => i.norm_name)));
@@ -51,11 +56,15 @@ export function addRanked(
 /**
  * Ключ мап — `norm_name`. Мережа лише для відсутніх або застарілих записів кешу;
  * якщо запит не вдався, показуємо застарілий запис.
+ * `failedStores`: мережі, де не вдалась щонайменше половина запитів — їхні акції невідомі, а не
+ * закінчились.
  */
 export async function probeCatalogs(
   items: readonly MatchItem[],
   links: LinkIndex,
-): Promise<CatalogResults> {
+): Promise<{ catalog: CatalogResults; failedStores: StoreId[] }> {
+  const asked: Record<StoreId, number> = { silpo: 0, atb: 0 };
+  const failed: Record<StoreId, number> = { silpo: 0, atb: 0 };
   const out: CatalogResults = { silpo: new Map(), atb: new Map() };
   const cache = await readCache(items);
   const fetched: Parameters<typeof saveOftenBuyCache>[0] = [];
@@ -72,11 +81,13 @@ export async function probeCatalogs(
     });
 
   const keep = (store: StoreId, item: MatchItem, hits: CachedHit[] | undefined) => {
+    asked[store] += 1;
     if (hits) {
       fetched.push({ normName: item.norm_name, store, hits });
       addRanked(out, store, item, hits, links);
       return;
     }
+    failed[store] += 1;
     const old = cache.get(item.norm_name)?.[store];
     if (isCacheFresh(old, Date.now(), STALE_LIMIT_MS)) addRanked(out, store, item, old!.hits, links);
   };
@@ -106,5 +117,6 @@ export async function probeCatalogs(
   } catch {
     // next run simply fetches again
   }
-  return out;
+  const failedStores = (['silpo', 'atb'] as const).filter((s) => failed[s] > 0 && failed[s] * 2 >= asked[s]);
+  return { catalog: out, failedStores };
 }

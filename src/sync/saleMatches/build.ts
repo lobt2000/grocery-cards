@@ -5,11 +5,11 @@ import {
   rebuildItemStats,
 } from '../../db/frequency';
 import { imagesFromCatalog, recordItemImages } from '../itemImages';
-import { loadLinks, probeCatalogs } from './catalogProbe';
+import { itemsToProbe, loadLinks, probeCatalogs } from './catalogProbe';
 import { buildSaleRow } from './merge';
 import { buildOfferIndex, matchOffers } from './offerMatch';
 import { fetchOffers } from './offers';
-import { buildOftenBuyPriceRows } from './oftenBuy';
+import { buildOftenBuyPriceRows, SALE_ITEMS } from './oftenBuy';
 import { bestHit } from './rank';
 import { saveSaleMatches } from './saved';
 import type { OftenBuyPrice, SaleMatch, StoreId } from './types';
@@ -18,33 +18,26 @@ import type { OftenBuyPrice, SaleMatch, StoreId } from './types';
  * 1) Rebuild frequency
  * 2) Match offers by product_key/lagerId/barcode first, gated name similarity second
  * 3) Keep On-sale rows only when a shop has real sale evidence
- * 4) Fill the other shop’s current price via catalog; also price Often buy
+ * 4) Sales and prices of both shops come from their catalogs; also price Often buy
  */
 export async function buildSaleMatches(): Promise<{
   matches: SaleMatch[];
   oftenBuyPrices: OftenBuyPrice[];
-  /** Stores whose offers could not be fetched this run (sales unknown, not ended). */
+  /** Stores whose catalog could not be reached this run (sales unknown, not ended). */
   failedStores: StoreId[];
 }> {
   await rebuildItemStats();
-  const items = await listItemStats(100);
+  const items = await listItemStats(SALE_ITEMS);
   const often = (await listOftenBuyItems(40)).filter((i) => !isJunkItemName(i.display_name));
   const links = await loadLinks([...items, ...often]);
-  const { offers, failedStores } = await fetchOffers();
-  const index = buildOfferIndex(offers);
+  const index = buildOfferIndex(await fetchOffers());
 
   const candidates = items
     .filter((item) => item.receipt_count >= 1 && !isJunkItemName(item.display_name))
     .map((item) => ({ item, offers: matchOffers(item, index, links) }));
 
-  // Catalog lookups: often-buy + sale candidates (no auth, cached between runs).
-  const probe = new Map(
-    [
-      ...candidates.filter((c) => c.offers.silpo || c.offers.atb).slice(0, 12).map((c) => c.item),
-      ...often,
-    ].map((item) => [item.norm_name, item]),
-  );
-  const catalog = await probeCatalogs([...probe.values()], links);
+  // Every candidate is looked up (no auth, cached between runs): no store has a usable sale feed.
+  const { catalog, failedStores } = await probeCatalogs(itemsToProbe(items, often), links);
 
   const matchByNorm = new Map<string, SaleMatch>();
   for (const { item, offers: found } of candidates) {
