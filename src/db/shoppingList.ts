@@ -1,5 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { ShoppingSource, ShoppingState } from '../shopping/list';
+import { parsePicked, type Picked } from '../shopping/picked';
 import { normalizeItemName } from '../util/itemName';
 import { addDays, dayKey } from './insightsMath';
 
@@ -14,11 +15,12 @@ type Row = {
   display_name: string;
   checked_at: string | null;
   snoozed_until: string | null;
+  picked: string | null;
 };
 
 export async function loadShoppingState(db: SQLiteDatabase): Promise<ShoppingState[]> {
   const rows = await db.getAllAsync<Row>(
-    `SELECT source, norm_name, display_name, checked_at, snoozed_until
+    `SELECT source, norm_name, display_name, checked_at, snoozed_until, picked
      FROM shopping_items ORDER BY created_at, rowid`,
   );
   return rows.map((r) => ({
@@ -27,27 +29,54 @@ export async function loadShoppingState(db: SQLiteDatabase): Promise<ShoppingSta
     source: r.source,
     checkedAt: r.checked_at,
     snoozedUntil: r.snoozed_until,
+    picked: parsePicked(r.picked),
   }));
 }
 
 /**
  * Adds a manual item (re-adding a ticked one un-ticks it, re-adding one hidden with «не потрібно»
- * shows it again). False for blank text.
+ * shows it again). `picked`: chosen from a shop's catalog; typing the same name later keeps it.
+ * False for blank text.
  */
-export async function addManualItem(db: SQLiteDatabase, text: string, now: Date): Promise<boolean> {
+export async function addManualItem(
+  db: SQLiteDatabase,
+  text: string,
+  now: Date,
+  picked: Picked | null = null,
+): Promise<boolean> {
   const display = text.trim().replace(/\s+/g, ' ');
   const norm = normalizeItemName(display);
   if (!display || !norm) return false;
   await db.runAsync(
-    `INSERT INTO shopping_items (source, norm_name, display_name, created_at)
-     VALUES ('manual', ?, ?, ?)
-     ON CONFLICT (source, norm_name) DO UPDATE SET checked_at = NULL`,
+    `INSERT INTO shopping_items (source, norm_name, display_name, created_at, picked)
+     VALUES ('manual', ?, ?, ?, ?)
+     ON CONFLICT (source, norm_name) DO UPDATE SET
+       checked_at = NULL, picked = COALESCE(excluded.picked, picked)`,
     norm,
     display,
     now.toISOString(),
+    picked ? JSON.stringify(picked) : null,
   );
   await unsnoozeAuto(db, norm);
   return true;
+}
+
+/** Undo for an add: put the manual item's previous state back (null = it wasn't on the list). */
+export async function undoManualAdd(
+  db: SQLiteDatabase,
+  normName: string,
+  previous: ShoppingState | null,
+): Promise<void> {
+  if (!previous) {
+    await db.runAsync(`DELETE FROM shopping_items WHERE source = 'manual' AND norm_name = ?`, normName);
+    return;
+  }
+  await db.runAsync(
+    `UPDATE shopping_items SET checked_at = ?, picked = ? WHERE source = 'manual' AND norm_name = ?`,
+    previous.checkedAt,
+    previous.picked ? JSON.stringify(previous.picked) : null,
+    normName,
+  );
 }
 
 /** Shows an item hidden with «не потрібно» again. */

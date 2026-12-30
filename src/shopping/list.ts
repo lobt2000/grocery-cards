@@ -11,7 +11,10 @@ import {
 } from '../db/insightsMath';
 import { ts } from '../i18n/shopping';
 import type { SaleSnapshotRow } from '../notifications/types';
+import { t } from '../i18n/uk';
 import { normalizeItemName } from '../util/itemName';
+import { formatMoneyUah } from '../util/units';
+import type { Picked } from './picked';
 
 export type ShoppingSource = 'auto' | 'manual';
 
@@ -23,6 +26,8 @@ export type ShoppingState = {
   checkedAt: string | null;
   /** 'YYYY-MM-DD': hidden while today < this day. */
   snoozedUntil: string | null;
+  /** Set when the item was picked from a shop's catalog. */
+  picked: Picked | null;
 };
 
 export type SaleBadge = { store: 'silpo' | 'atb'; cents: number | null };
@@ -43,6 +48,11 @@ export type ShoppingFilter = 'all' | 'silpo' | 'atb';
 
 /** A ticked auto item stays in «У кошику» this many days (receipt may sync later). */
 const BASKET_DAYS = 2;
+
+function pickedText(p: Picked): string {
+  const price = p.cents != null ? `${formatMoneyUah(p.cents)}${p.perKg ? ts.perKg : ''}` : null;
+  return ts.picked(t.stores[p.store], price, p.day);
+}
 
 function saleIndex(sales: SaleSnapshotRow[]): Map<string, SaleBadge[]> {
   const out = new Map<string, SaleBadge[]>();
@@ -73,6 +83,8 @@ export function buildShoppingList(input: {
   const inBasket: ShoppingRow[] = [];
   /** «Не потрібно» rows, so they can be brought back before their day comes. */
   const hidden: ShoppingRow[] = [];
+  /** Row key → shop whose catalog the item was picked from. */
+  const pickedIn = new Map<string, Picked['store']>();
   // Every running-low name covers its manual twin, whether the auto row is to buy, in the basket,
   // snoozed or hidden after a tick — otherwise ticking the auto row would surface the twin unticked.
   const coveredByAuto = new Set(input.predictions.filter((p) => p.runningLow).map((p) => p.name));
@@ -109,12 +121,13 @@ export function buildShoppingList(input: {
   for (const s of input.state) {
     if (s.source !== 'manual') continue;
     if (coveredByAuto.has(s.normName)) continue;
+    if (s.picked) pickedIn.set(`manual:${s.normName}`, s.picked.store);
     const row: ShoppingRow = {
       key: `manual:${s.normName}`,
       normName: s.normName,
       title: s.displayName,
       source: 'manual',
-      subtitle: null,
+      subtitle: s.picked ? pickedText(s.picked) : null,
       sales: sales.get(s.normName) ?? [],
       checked: Boolean(s.checkedAt),
       gapDays: null,
@@ -123,8 +136,11 @@ export function buildShoppingList(input: {
   }
 
   const filter = input.filter;
+  // Typed items fit any shop; one picked in the other shop's catalog doesn't.
   const keep = (r: ShoppingRow) =>
-    filter === 'all' || r.source === 'manual' || r.sales.some((b) => b.store === filter);
+    filter === 'all' ||
+    (r.source === 'manual' && (pickedIn.get(r.key) ?? filter) === filter) ||
+    r.sales.some((b) => b.store === filter);
   const only = (rows: ShoppingRow[]) =>
     rows
       .filter(keep)

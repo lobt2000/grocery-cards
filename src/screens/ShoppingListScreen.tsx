@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Toast } from '../components/proposals/Toast';
+import { CatalogResults } from '../components/shopping/CatalogResults';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
+import { useCatalogSearch } from '../hooks/useCatalogSearch';
 import { useShoppingList } from '../hooks/useShoppingList';
 import { ts } from '../i18n/shopping';
 import { t } from '../i18n/uk';
@@ -33,6 +35,7 @@ export function ShoppingListScreen() {
   const list = useShoppingList();
   const [text, setText] = useState('');
   const [showHidden, setShowHidden] = useState(false);
+  const search = useCatalogSearch(text);
 
   const submit = () => {
     const value = text;
@@ -119,14 +122,27 @@ export function ShoppingListScreen() {
   const header = (
     <View>
       <View style={styles.addRow}>
-        <TextField
-          value={text}
-          onChangeText={setText}
-          placeholder={ts.addPlaceholder}
-          returnKeyType="done"
-          onSubmitEditing={submit}
-          style={styles.input}
-        />
+        <View style={styles.input}>
+          {/* The keyboard's button only closes it: results are already on screen. «Додати» adds the text. */}
+          <TextField
+            value={text}
+            onChangeText={setText}
+            placeholder={ts.addPlaceholder}
+            returnKeyType="search"
+            style={styles.inputText}
+          />
+          {text ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={ts.clear}
+              onPress={() => setText('')}
+              hitSlop={8}
+              style={styles.clear}
+            >
+              <Ionicons name="close-circle" size={20} color={colors.muted} />
+            </Pressable>
+          ) : null}
+        </View>
         <Button label={ts.add} onPress={submit} disabled={!text.trim()} style={styles.addButton} />
       </View>
       <View style={styles.filters}>
@@ -145,10 +161,29 @@ export function ShoppingListScreen() {
           );
         })}
       </View>
-      <Text style={styles.hint}>{ts.snoozeHint}</Text>
+      {search.active ? null : <Text style={styles.hint}>{ts.snoozeHint}</Text>}
       {list.error ? <Text style={styles.error}>{list.error}</Text> : null}
     </View>
   );
+
+  const results = search.active
+    ? (['silpo', 'atb'] as const)
+        .filter((s) => list.filter === 'all' || list.filter === s)
+        .map((s) => (
+          <CatalogResults
+            key={`${s}:${text.trim()}`}
+            label={STORE[s].label}
+            color={STORE[s].color}
+            results={search[s]}
+            added={list.added}
+            onAdd={(item) => {
+              Keyboard.dismiss(); // the undo toast would be under it
+              void list.addFromCatalog(item);
+            }}
+            onRetry={() => search.retry(s)}
+          />
+        ))
+    : null;
 
   if (list.loading) {
     return (
@@ -167,10 +202,11 @@ export function ShoppingListScreen() {
       <SectionList
         style={styles.root}
         contentContainerStyle={styles.content}
-        sections={sections}
+        sections={search.active ? [] : sections}
         keyExtractor={(r) => r.key}
         renderItem={renderRow}
         ListHeaderComponent={header}
+        ListFooterComponent={results ? <View>{results}</View> : undefined}
         keyboardShouldPersistTaps="handled"
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) =>
@@ -203,6 +239,8 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, paddingBottom: 48 },
   addRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
   input: { flex: 1 },
+  inputText: { paddingRight: 40 },
+  clear: { position: 'absolute', right: 12, top: 15 },
   addButton: { minHeight: 50 },
   filters: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
   chip: {

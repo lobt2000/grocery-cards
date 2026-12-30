@@ -13,11 +13,13 @@ import {
   restoreAutoState,
   setChecked,
   snoozeAuto,
+  undoManualAdd,
   unsnoozeAuto,
 } from '../db/shoppingList';
 import { loadSnapshot } from '../notifications/snapshotStore';
 import type { SaleSnapshotRow } from '../notifications/types';
 import { ts } from '../i18n/shopping';
+import type { CatalogItem } from '../shopping/catalogSearch';
 import {
   buildShoppingList,
   type ShoppingFilter,
@@ -117,6 +119,28 @@ export function useShoppingList() {
     (text: string) => run((db) => addManualItem(db, text, new Date())),
     [run],
   );
+  /** Names a catalog tap can't add again: typed or picked items still to buy. */
+  const added = useMemo(
+    () => new Set(src?.state.filter((s) => s.source === 'manual' && !s.checkedAt).map((s) => s.normName)),
+    [src],
+  );
+  const addFromCatalog = useCallback(
+    async (item: CatalogItem) => {
+      const at = new Date();
+      const previous = src?.state.find((s) => s.source === 'manual' && s.normName === item.normName) ?? null;
+      const picked = { store: item.store, cents: item.cents, perKg: item.perKg, day: dayKey(at) };
+      await run((db) => addManualItem(db, item.name, at, picked));
+      setToast({
+        id: ++toastId.current,
+        text: ts.added,
+        onUndo: () => {
+          setToast(null);
+          void run((db) => undoManualAdd(db, item.normName, previous));
+        },
+      });
+    },
+    [run, src],
+  );
   const toggle = useCallback(
     (row: ShoppingRow) =>
       run((db) =>
@@ -151,6 +175,8 @@ export function useShoppingList() {
     filter,
     setFilter,
     add,
+    added,
+    addFromCatalog,
     toggle,
     unhide,
     snooze,

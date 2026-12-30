@@ -5,8 +5,21 @@ export const ts = {
   title: 'Список',
   toBuy: 'Купити',
   inBasket: 'У кошику',
-  addPlaceholder: 'Додати товар',
+  addPlaceholder: 'Знайти або додати товар',
   add: 'Додати',
+  clear: 'Очистити пошук',
+  searchFailed: 'Не вдалося завантажити. Дотик — спробувати ще раз',
+  searchEmpty: 'Нічого не знайдено',
+  showAll: (n: number) => `Показати всі (${n})`,
+  addHint: 'Додати у список',
+  alreadyAdded: 'Уже у списку',
+  added: 'Додано у список',
+  perKg: '/кг',
+  /** «Сільпо · 54.90 ₴ (30.12)» — the price on the day it was picked. */
+  picked: (store: string, price: string | null, day: string) => {
+    const [, m, d] = day.split('-');
+    return price ? `${store} · ${price} (${d}.${m})` : store;
+  },
   filterAll: 'Усе',
   onSale: 'акція',
   snoozeHint: 'Дотик — у кошик · довге натискання — не потрібно',

@@ -165,6 +165,8 @@ const MIGRATIONS: Migration[] = [
     image_url TEXT,
     checked_at TEXT NOT NULL
   );`,
+  // v9: shop + price of a list item picked from a catalog (JSON, see shopping/picked.ts).
+  (db) => addMissingColumns(db, 'shopping_items', { picked: 'TEXT' }),
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {
