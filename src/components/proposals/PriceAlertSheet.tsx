@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, Text, View } from 'react-native';
 import { tn } from '../../i18n/notify';
 import { parseThreshold } from '../../notifications/priceAlerts';
 import { Button } from '../ui/Button';
@@ -28,7 +28,8 @@ export function PriceAlertSheet({
 
   return (
     <Modal visible={target != null} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.sheetRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* Android too: edge-to-edge windows don't resize, so the keyboard would cover the sheet. */}
+      <KeyboardAvoidingView style={styles.sheetRoot} behavior="padding">
         <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel={tn.alert.cancel} />
         {target ? (
           <View style={styles.sheet}>

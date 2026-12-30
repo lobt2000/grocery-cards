@@ -72,6 +72,7 @@ const styles = StyleSheet.create({
   primary: {
     borderRadius: radius.md,
     paddingVertical: 14,
+    paddingHorizontal: spacing.lg,
     alignItems: 'center',
     marginBottom: spacing.md,
   },
@@ -80,6 +81,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.md,
     paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
     alignItems: 'center',
     marginBottom: spacing.md,
   },

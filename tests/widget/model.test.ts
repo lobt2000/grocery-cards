@@ -72,3 +72,9 @@ test('buildWidgetModel: ATB ready with time, unknown time, empty', () => {
     uri: CARDS_URI,
   });
 });
+
+test('buildWidgetModel: a real ATB code shows its validity', () => {
+  const code = `atb-qr|${'A'.repeat(172)}|${new Date(2027, 5, 28, 12, 0).getTime() / 1000}|12A3B4`;
+  const { atb } = buildWidgetModel({ silpo: null, atb: code, atbUpdatedAt: null, now: NOW });
+  assert.deepEqual(atb, { kind: 'ready', updated: 'діє до 28.06.2027', uri: fullscreenUri('atb') });
+});

@@ -15,6 +15,8 @@ export const ts = {
   emptyFilter: 'У цьому магазині зараз немає акцій на ваш список.',
   snoozeA11y: 'Не потрібно',
   snoozeA11yHint: 'Подвійний дотик — у кошик. Дія «Не потрібно» сховає до наступної покупки',
+  hidden: (n: number) => `Приховані (${n})`,
+  restoreHint: 'Дотик — повернути у список',
   /** Undo toast after «не потрібно». */
   hiddenUntil: (day: string) => {
     const [, m, d] = day.split('-');

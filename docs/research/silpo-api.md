@@ -51,7 +51,9 @@ Also seen in community: `sf-ecom-api.silpo.ua`, `loyalty-platform-public-api.sil
       - The app QR decodes to a **684-digit numeric string** (~280 bytes) that does **not** contain
         the card number, and the screen has a regenerate (↻) button → a signed/encrypted rotating
         token (the same screen also offers «Оплата застосунком»). Not reproducible, by design.
-- [ ] Confirm a Silpo till scans the rendered barcode
+- [x] Silpo till vs the rendered barcode: the owner reports it scans but is **rejected** (2026-12-30), although the
+      number equals the one in the official app. The QR there changes on every open. The app now opens
+      the official QR directly: launcher shortcut `vr` of `ua.silpo.android` (`src/till/officialApps.ts`).
 - [ ] Confirm offline-orders without cart/timeslot; else document required context
 - [ ] Map exact loyalty_info field names from a live response into this file
       (Status screen → diagnostics shows `loyalty: field=<name>` and a value-masked shape after each card refresh)

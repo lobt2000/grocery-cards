@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import { TillCode } from '../components/TillCode';
+import { Button } from '../components/ui/Button';
+import { openSilpoQr } from '../till/officialApps';
 import { useFullscreenCode } from '../hooks/useFullscreenCode';
 import { isBarcodeFriendly } from '../util/barcode';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -15,14 +17,14 @@ function closeFullscreen() {
 }
 
 export function FullscreenCodeScreen() {
-  const params = useLocalSearchParams<{ store?: string; payload?: string }>();
+  const params = useLocalSearchParams<{ store?: string }>();
   const store = params.store === 'atb' ? 'atb' : 'silpo';
-  const { payload: code, refreshing, staleLine } = useFullscreenCode(store, params.payload);
+  const { payload: code, loading, warnLine } = useFullscreenCode(store);
   const payload = code ?? '';
   const accent = store === 'silpo' ? colors.silpo : colors.atb;
   const label = store === 'silpo' ? t.stores.silpo : t.stores.atb;
   const { width } = useWindowDimensions();
-  // Silpo: barcode + small QR fallback; if the value can't be a barcode, TillCode shows one QR.
+  // Silpo: the card number as a barcode; if the value can't be one, TillCode shows a QR.
   const showBarcode = store === 'silpo' && isBarcodeFriendly(payload);
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export function FullscreenCodeScreen() {
   if (!payload) {
     return (
       <Pressable style={styles.root} onPress={closeFullscreen}>
-        {refreshing ? (
+        {loading ? (
           <ActivityIndicator color={accent} size="large" />
         ) : (
           <Text style={styles.hint}>{t.fullscreen.empty}</Text>
@@ -61,17 +63,24 @@ export function FullscreenCodeScreen() {
   return (
     <Pressable style={styles.root} onPress={closeFullscreen}>
       <Text style={[styles.label, { color: accent }]}>{label}</Text>
-      {staleLine ? <Text style={styles.stale}>{staleLine}</Text> : null}
+      {warnLine ? <Text style={styles.stale}>{warnLine}</Text> : null}
       {showBarcode ? (
         <View style={styles.barcode}>
           <TillCode store={store} value={payload} size={Math.min(width - 32, 420)} />
         </View>
+      ) : (
+        <View style={styles.qr}>
+          <TillCode store={store} value={payload} size={Math.min(width - 48, 320)} />
+        </View>
+      )}
+      {store === 'silpo' ? (
+        <Button
+          label={t.loyalty.openSilpoQr}
+          color={accent}
+          onPress={() => void openSilpoQr()}
+          style={styles.action}
+        />
       ) : null}
-      <View style={styles.qr}>
-        {/* Silpo: small QR fallback under the barcode; ATB: its Data Matrix, large. */}
-        <TillCode store={store} value={payload} size={showBarcode ? 180 : 280} format={showBarcode ? 'qr' : undefined} />
-      </View>
-      {showBarcode ? null : <Text style={styles.payload}>{payload}</Text>}
       <Text style={styles.hint}>
         {store === 'atb' ? t.fullscreen.atbHint : t.fullscreen.silpoHint}
       </Text>
@@ -90,14 +99,8 @@ const styles = StyleSheet.create({
   label: { fontSize: 22, fontWeight: '800', marginBottom: spacing.xl },
   barcode: { marginBottom: spacing.xl },
   qr: { padding: spacing.md, backgroundColor: '#fff' },
-  payload: {
-    marginTop: spacing.lg,
-    color: '#222',
-    fontSize: 13,
-    textAlign: 'center',
-    fontVariant: ['tabular-nums'],
-  },
-  hint: { marginTop: spacing.xl, color: '#666' },
+  action: { alignSelf: 'stretch', marginTop: spacing.lg, marginBottom: 0 },
+  hint: { marginTop: spacing.xl, color: '#666', textAlign: 'center' },
   // Dark orange: readable on the white fullscreen background.
   stale: { color: '#C2410C', fontWeight: '700', marginTop: -spacing.md, marginBottom: spacing.lg },
 });

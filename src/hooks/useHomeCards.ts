@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { getAtbBearer } from '../atb/auth';
-import { fetchAtbLoyaltyCodeWithFreshness } from '../atb/profile';
+import { atbValidity } from '../atb/tillCode';
 import { t } from '../i18n/uk';
 import { runSaleNotifyCycle } from '../notifications/runner';
 import { runMonthlySummary } from '../notifications/monthlyRunner';
@@ -17,36 +17,32 @@ import type { TillStore } from '../util/tillSymbol';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Auto-refresh intervals: ATB's wallet code may rotate; a Silpo card number does not. */
-const AUTO_REFRESH_MS: Record<TillStore, number> = { atb: 60_000, silpo: 6 * 60 * 60_000 };
+/**
+ * Only the Silpo card number comes from an API. The ATB till code is imported from the official app
+ * (see atb/tillCode.ts) and nothing here may replace it.
+ */
+const AUTO_REFRESH_MS = 6 * 60 * 60_000;
 /** Module-level so remounting Home doesn't re-trigger fetches. */
-const lastAutoAt: Record<TillStore, number> = { silpo: 0, atb: 0 };
+let lastAutoAt = 0;
 /** After a failed fetch, retry automatically this soon (not after the full interval). */
 const RETRY_AFTER_FAILURE_MS = 5 * 60_000;
 
-/** Fetch one store's code. Concurrent callers (focus, resume, ↻) share one request. */
-export function fetchTillCode(store: TillStore, auto: boolean): Promise<boolean> {
-  return singleFlight(`till-code:${store}:${auto ? 'auto' : 'manual'}`, async () => {
-    if (store === 'silpo') {
-      if (!(await secrets.getSilpoAccessToken())) return false;
-      await fetchAndStoreSilpoLoyaltyCard({ keepManual: auto });
-      return true;
-    }
-    if (!(await getAtbBearer())) return false;
-    // A cached code is not an update — only report a fresh one.
-    return (await fetchAtbLoyaltyCodeWithFreshness()).fresh;
+/** Fetch the Silpo card number. Concurrent callers (focus, resume, ↻) share one request. */
+function fetchSilpoCard(auto: boolean): Promise<boolean> {
+  return singleFlight(`silpo-card:${auto ? 'auto' : 'manual'}`, async () => {
+    if (!(await secrets.getSilpoAccessToken())) return false;
+    await fetchAndStoreSilpoLoyaltyCard({ keepManual: auto });
+    return true;
   });
 }
 
 /** Whether a background refresh is due (never clobbers a manually entered Silpo code). */
-async function autoRefreshDue(store: TillStore, now: number): Promise<boolean> {
-  if (store === 'silpo') {
-    const source = await secrets.getSilpoCardSource();
-    if (source === CARD_SOURCE_MANUAL) return false;
-    // Untagged = saved by the old picker (may be an internal id): refresh right away.
-    if (source == null && (await secrets.getSilpoCardPayload())) return lastAutoAt.silpo === 0;
-  }
-  return now - lastAutoAt[store] >= AUTO_REFRESH_MS[store];
+async function autoRefreshDue(now: number): Promise<boolean> {
+  const source = await secrets.getSilpoCardSource();
+  if (source === CARD_SOURCE_MANUAL) return false;
+  // Untagged = saved by the old picker (may be an internal id): refresh right away.
+  if (source == null && (await secrets.getSilpoCardPayload())) return lastAutoAt === 0;
+  return now - lastAutoAt >= AUTO_REFRESH_MS;
 }
 
 export function useHomeCards() {
@@ -56,50 +52,44 @@ export function useHomeCards() {
   const [atbLoggedIn, setAtbLoggedIn] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [codeBusy, setCodeBusy] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
-  /** Last refresh attempt failed while logged in: the saved code is shown (offline at the till). */
-  const [codeStale, setCodeStale] = useState<Record<TillStore, boolean>>({ silpo: false, atb: false });
+  const [codeBusy, setCodeBusy] = useState(false);
+  /** Last refresh attempt failed while logged in: the saved number is shown (offline at the till). */
+  const [codeStale, setCodeStale] = useState(false);
   /** Card shown on top: the store you're more likely to be in right now. */
   const [firstStore, setFirstStore] = useState<TillStore>('silpo');
-  const [updatedAt, setUpdatedAt] = useState<Record<TillStore, number | null>>({ silpo: null, atb: null });
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setSilpo(await secrets.getSilpoCardPayload());
     setAtb(await secrets.getAtbCardPayload());
     setSilpoLoggedIn(Boolean(await secrets.getSilpoAccessToken()));
     setAtbLoggedIn(Boolean(await getAtbBearer()));
-    setUpdatedAt({
-      silpo: await secrets.getSilpoCardUpdatedAt(),
-      atb: await secrets.getAtbCardUpdatedAt(),
-    });
+    setUpdatedAt(await secrets.getSilpoCardUpdatedAt());
     // Best-effort: no receipts or a DB error keeps the default order.
     setFirstStore(likelyFirstStore(await loadRecentReceiptTimes().catch(() => []), new Date()));
   }, []);
 
-  /** Refresh one store's code with a spinner; errors keep the cached code. */
+  /** Refresh the Silpo card with a spinner; errors keep the cached number. */
   const refreshCode = useCallback(
-    async (store: TillStore, auto = false): Promise<boolean> => {
-      setCodeBusy((b) => ({ ...b, [store]: true }));
+    async (auto = false): Promise<boolean> => {
+      setCodeBusy(true);
       const started = Date.now();
-      lastAutoAt[store] = started; // stamped first so focus + resume don't double-fire
+      lastAutoAt = started; // stamped first so focus + resume don't double-fire
       let ok = false;
       try {
-        ok = await fetchTillCode(store, auto);
+        ok = await fetchSilpoCard(auto);
         return ok;
       } catch {
         // Offline etc.: allow another automatic try soon instead of after the full interval.
-        lastAutoAt[store] = started - AUTO_REFRESH_MS[store] + RETRY_AFTER_FAILURE_MS;
+        lastAutoAt = started - AUTO_REFRESH_MS + RETRY_AFTER_FAILURE_MS;
         return false;
       } finally {
-        // Only a logged-in store can fail to refresh; a manual Silpo code is never "stale".
-        const loggedIn = await (store === 'silpo'
-          ? (async () =>
-              Boolean(await secrets.getSilpoAccessToken()) &&
-              (await secrets.getSilpoCardSource()) !== CARD_SOURCE_MANUAL)()
-          : getAtbBearer().then(Boolean)
-        ).catch(() => false);
-        setCodeStale((c) => ({ ...c, [store]: loggedIn && !ok }));
-        setCodeBusy((b) => ({ ...b, [store]: false }));
+        // Only a logged-in store can fail to refresh; a manual code is never "stale".
+        const loggedIn = await (async () =>
+          Boolean(await secrets.getSilpoAccessToken()) &&
+          (await secrets.getSilpoCardSource()) !== CARD_SOURCE_MANUAL)().catch(() => false);
+        setCodeStale(loggedIn && !ok);
+        setCodeBusy(false);
         await load().catch(() => {});
       }
     },
@@ -107,13 +97,7 @@ export function useHomeCards() {
   );
 
   const autoRefreshCodes = useCallback(async () => {
-    const now = Date.now();
-    const due = await Promise.all(
-      (['silpo', 'atb'] as const).map(async (s) => ((await autoRefreshDue(s, now)) ? s : null)),
-    );
-    await Promise.all(
-      due.filter((s): s is TillStore => s != null).map((s) => refreshCode(s, true)),
-    );
+    if (await autoRefreshDue(Date.now())) await refreshCode(true);
   }, [refreshCode]);
 
   useFocusEffect(
@@ -138,12 +122,11 @@ export function useHomeCards() {
       const notes: string[] = [];
       // A manually entered Silpo code is replaced only by the explicit ↻ button.
       const silpoManual = (await secrets.getSilpoCardSource()) === CARD_SOURCE_MANUAL;
-      const qrJob = Promise.all([
-        silpoManual
-          ? Promise.resolve()
-          : refreshCode('silpo').then((ok) => ok && notes.push(t.home.silpoQrOk)),
-        refreshCode('atb').then((ok) => ok && notes.push(t.home.atbQrOk)),
-      ]);
+      const qrJob = silpoManual
+        ? Promise.resolve()
+        : refreshCode().then((ok) => {
+            if (ok) notes.push(t.home.silpoQrOk);
+          });
 
       let synced = false;
       const syncJob = syncAllReceipts({ rebuildStats: true }).then(
@@ -174,13 +157,9 @@ export function useHomeCards() {
       : t.home.silpoLoggedNoCard
     : t.home.silpoNotLogged;
 
-  const atbStatus = atbLoggedIn
-    ? atb
-      ? t.home.atbLoggedReady
-      : t.home.atbLoggedRefresh
-    : t.home.atbNotLogged;
-
-  const atbEmpty = atbLoggedIn ? t.home.atbEmptyLogged : t.home.atbEmpty;
+  const validity = atbValidity(atb, new Date());
+  const atbLogin = atbLoggedIn ? t.home.atbLoggedIn : t.home.atbNotLogged;
+  const atbStatus = validity && !validity.expired ? `${atbLogin} · ${validity.text}` : atbLogin;
 
   return {
     silpo,
@@ -194,10 +173,10 @@ export function useHomeCards() {
     refreshCode,
     silpoStatus,
     atbStatus,
-    atbEmpty,
+    atbWarn: validity?.expired ? t.home.atbExpired : null,
+    atbEmpty: t.home.atbEmpty,
     silpoEmpty: t.home.silpoEmpty,
     firstStore,
-    staleLine: (store: TillStore) =>
-      codeStale[store] && (store === 'silpo' ? silpo : atb) ? staleCodeLine(updatedAt[store], new Date()) : null,
+    silpoWarn: codeStale && silpo ? staleCodeLine(updatedAt, new Date()) : null,
   };
 }

@@ -7,7 +7,7 @@
 
 | Need | Feasible? | How |
 |---|---|---|
-| Till loyalty code | **Unclear / likely dynamic** | Official oferta: **Data Matrix** generated in the ATB app — not a plastic card number. Static paste may fail at checkout. |
+| Till loyalty code | **Yes, imported** | Data Matrix from the official app, `atb-qr\|…` (see below). Imported from a screenshot; the wallet API's PIN is **not** it. |
 | Purchase / e-receipt history | **Yes (unofficial)** | Auth + `POST …/getReceipts` |
 | Catalog / promos | **Yes (unofficial)** | `api.zakaz.atbmarket.com` + multisearch (no auth for many reads) |
 
@@ -98,7 +98,18 @@ Also online orders (auth): `GET /orders/active`, `GET /orders/completed` on zaka
 
 **Mapping to our SQLite:** store=`atb`, `external_id` = receipt/check id, items from receipt lines when present in response (confirm live shape during spike).
 
-## Loyalty Data Matrix (till) — open questions
+## Loyalty Data Matrix (till) — compared with the official app 2026-12-30
+
+- The official app («Лояльність») shows a 52×52 Data Matrix with 197 characters:
+  `atb-qr|<base64, 128 bytes>|<10 digits>|<6 chars>`. The digits are unix seconds ~180 days ahead of
+  the moment the app was opened (assumed to be the expiry). Same code over a minute on screen.
+- `GET https://wallet-prod.pc-service.ua/api/v1/Client/pin` returns something else: a 64-char hex wallet
+  PIN that changes on every call. The app used to show it; tills scanned it and **rejected** it.
+- App: `src/atb/tillCode.ts` (format), `src/atb/importTillCode.ts` (screenshot → code, on device).
+- [ ] Confirm a till accepts the imported code, and that opening the official app later (which makes a
+  new code) does not cancel it.
+
+### Older notes
 
 1. Oferta says the code is **app-generated Data Matrix** → likely **time-limited / signed**, not a static string.
 2. `BARCODES_API_URL` exists in community client but has **no methods yet** → strong hint the till payload lives under `customer.atbmarket.com/CustomerAPI/6/api`.
