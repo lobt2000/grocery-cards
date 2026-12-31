@@ -19,7 +19,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,6 +39,17 @@
       "expo-status-bar",
       "expo-router",
       "./plugins/withLauncherShortcuts",
+      "./plugins/withLatestIntent",
+      "./plugins/withStoreApps",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": false,
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
       [
         "react-native-android-widget",
         {

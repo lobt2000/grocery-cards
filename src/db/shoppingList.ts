@@ -30,7 +30,10 @@ export async function loadShoppingState(db: SQLiteDatabase): Promise<ShoppingSta
   }));
 }
 
-/** Adds a manual item (re-adding a ticked one un-ticks it). False for blank text. */
+/**
+ * Adds a manual item (re-adding a ticked one un-ticks it, re-adding one hidden with «не потрібно»
+ * shows it again). False for blank text.
+ */
 export async function addManualItem(db: SQLiteDatabase, text: string, now: Date): Promise<boolean> {
   const display = text.trim().replace(/\s+/g, ' ');
   const norm = normalizeItemName(display);
@@ -43,7 +46,16 @@ export async function addManualItem(db: SQLiteDatabase, text: string, now: Date)
     display,
     now.toISOString(),
   );
+  await unsnoozeAuto(db, norm);
   return true;
+}
+
+/** Shows an item hidden with «не потрібно» again. */
+export async function unsnoozeAuto(db: SQLiteDatabase, normName: string): Promise<void> {
+  await db.runAsync(
+    `UPDATE shopping_items SET snoozed_until = NULL WHERE source = 'auto' AND norm_name = ?`,
+    normName,
+  );
 }
 
 export async function setChecked(

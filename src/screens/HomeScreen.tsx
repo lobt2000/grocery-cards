@@ -4,10 +4,11 @@ import { BackupSection } from '../components/BackupSection';
 import { LoyaltyCode } from '../components/LoyaltyCode';
 import { useHomeCards } from '../hooks/useHomeCards';
 import { t } from '../i18n/uk';
+import { openSilpoQr } from '../till/officialApps';
 import { colors, spacing, textStyles } from '../theme';
 
-function openFullscreen(store: 'silpo' | 'atb', payload: string) {
-  router.push({ pathname: '/fullscreen', params: { store, payload } });
+function openFullscreen(store: 'silpo' | 'atb') {
+  router.push({ pathname: '/fullscreen', params: { store } });
 }
 
 export function HomeScreen() {
@@ -15,7 +16,6 @@ export function HomeScreen() {
     silpo,
     atb,
     silpoLoggedIn,
-    atbLoggedIn,
     syncMsg,
     busy,
     codeBusy,
@@ -25,7 +25,8 @@ export function HomeScreen() {
     atbStatus,
     atbEmpty,
     silpoEmpty,
-    staleLine,
+    silpoWarn,
+    atbWarn,
     firstStore,
   } = useHomeCards();
 
@@ -48,12 +49,13 @@ export function HomeScreen() {
             store="silpo"
             payload={silpo}
             canRefresh={silpoLoggedIn}
-            refreshing={codeBusy.silpo}
-            onRefresh={() => void refreshCode('silpo')}
+            refreshing={codeBusy}
+            onRefresh={() => void refreshCode()}
             statusLine={silpoStatus}
-            warnLine={staleLine('silpo')}
+            warnLine={silpoWarn}
             emptyHint={silpoEmpty}
-            onPress={() => silpo && openFullscreen('silpo', silpo)}
+            onPress={() => silpo && openFullscreen('silpo')}
+            action={{ label: t.loyalty.openSilpoQr, onPress: () => void openSilpoQr() }}
             onSetupPress={() => router.push('/silpo-setup')}
           />
         ) : (
@@ -63,13 +65,10 @@ export function HomeScreen() {
             accent={colors.atb}
             store="atb"
             payload={atb}
-            canRefresh={atbLoggedIn}
-            refreshing={codeBusy.atb}
-            onRefresh={() => void refreshCode('atb')}
             statusLine={atbStatus}
-            warnLine={staleLine('atb')}
+            warnLine={atbWarn}
             emptyHint={atbEmpty}
-            onPress={() => atb && openFullscreen('atb', atb)}
+            onPress={() => atb && openFullscreen('atb')}
             onSetupPress={() => router.push('/atb-setup')}
           />
         ),

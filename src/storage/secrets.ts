@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { parseAtbTillCode } from '../atb/tillCode';
 
 const KEYS = {
   silpoCardPayload: 'silpo_card_payload',
@@ -12,7 +13,7 @@ const KEYS = {
   silpoClientId: 'silpo_mcp_client_id',
   silpoClientSecret: 'silpo_mcp_client_secret',
   atbCardPayload: 'atb_card_payload',
-  /** ms epoch of the last ATB code write (shown on the home-screen widget). */
+  /** ms epoch of the last ATB code write. */
   atbCardUpdatedAt: 'atb_card_updated_at',
   atbPhone: 'atb_phone',
   atbSmsToken: 'atb_sms_token',
@@ -122,7 +123,8 @@ export const secrets = {
   setSilpoClientId: (v: string | null) => set(KEYS.silpoClientId, v),
   getSilpoClientSecret: () => get(KEYS.silpoClientSecret),
   setSilpoClientSecret: (v: string | null) => set(KEYS.silpoClientSecret, v),
-  getAtbCardPayload: () => get(KEYS.atbCardPayload),
+  /** Only a real till code: older versions saved the wallet PIN here, which tills reject. */
+  getAtbCardPayload: async () => parseAtbTillCode(await get(KEYS.atbCardPayload))?.code ?? null,
   setAtbCardPayload,
   getAtbCardUpdatedAt,
   getAtbPhone: () => get(KEYS.atbPhone),

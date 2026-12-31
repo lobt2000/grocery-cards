@@ -2,6 +2,7 @@
  * What the home-screen widget shows, as plain data. No react-native / expo imports:
  * this runs headless in the widget task and under node:test.
  */
+import { atbValidity } from '../atb/tillCode';
 import { t } from '../i18n/uk';
 import { barRuns, encodeBarcode, isBarcodeFriendly } from '../util/barcode';
 import { formatClock } from '../util/savedAt';
@@ -70,7 +71,7 @@ export function buildWidgetModel(input: {
       : { kind: 'open', uri: fullscreenUri('silpo') };
   }
   const atb: WidgetModel['atb'] = input.atb?.trim()
-    ? { kind: 'ready', updated: formatUpdatedAt(input.atbUpdatedAt, input.now), uri: fullscreenUri('atb') }
+    ? { kind: 'ready', updated: atbValidity(input.atb, input.now)?.text ?? formatUpdatedAt(input.atbUpdatedAt, input.now), uri: fullscreenUri('atb') }
     : { kind: 'empty', uri: CARDS_URI };
   return { silpo, atb };
 }

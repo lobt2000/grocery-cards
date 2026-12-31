@@ -142,3 +142,13 @@ test('a manual twin stays hidden while its auto row is snoozed or hidden after a
 test('hiddenUntil formats the undo toast', () => {
   assert.equal(ts.hiddenUntil('2027-01-05'), 'Сховано до 05.01');
 });
+
+test('snoozed items are listed as hidden, so they can be brought back', () => {
+  const input = { predictions: [pred('хліб', 1.5), pred(MILK, 0.9)], state: [auto('хліб', { snoozedUntil: '2027-01-22' })] };
+  const { toBuy, hidden } = build(input);
+  assert.deepEqual(toBuy.map((r) => r.normName), [MILK]);
+  assert.deepEqual(hidden.map((r) => [r.normName, r.subtitle]), [['хліб', 'Сховано до 22.01']]);
+  // The store filter never hides them.
+  assert.equal(build({ ...input, filter: 'atb' }).hidden.length, 1);
+  assert.equal(build({ ...input, state: [] }).hidden.length, 0);
+});

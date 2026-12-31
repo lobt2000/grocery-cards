@@ -2,6 +2,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { t } from '../i18n/uk';
 import { colors, radius, spacing } from '../theme';
 import { tillSymbolFormat, type TillStore } from '../util/tillSymbol';
+import { Button } from './ui/Button';
 import { TillCode } from './TillCode';
 
 type Props = {
@@ -21,6 +22,8 @@ type Props = {
   onPress?: () => void;
   onLongPress?: () => void;
   onSetupPress?: () => void;
+  /** Main button under the code (e.g. open the official app). */
+  action?: { label: string; onPress: () => void };
 };
 
 export function LoyaltyCode({
@@ -37,6 +40,7 @@ export function LoyaltyCode({
   onPress,
   onLongPress,
   onSetupPress,
+  action,
 }: Props) {
   const format = tillSymbolFormat(store);
   const ready =
@@ -58,9 +62,10 @@ export function LoyaltyCode({
             <Pressable
               onPress={(e) => {
                 e.stopPropagation?.();
-                onRefresh();
+                // Not `disabled`: a disabled button lets the tap through to the card (opens fullscreen).
+                if (!refreshing) onRefresh();
               }}
-              disabled={refreshing}
+              accessibilityState={{ busy: refreshing, disabled: refreshing }}
               hitSlop={10}
               style={[styles.refreshBtn, { borderColor: accent }]}
               accessibilityRole="button"
@@ -89,7 +94,7 @@ export function LoyaltyCode({
               {payload.length > 28 ? `${payload.slice(0, 14)}…${payload.slice(-10)}` : payload}
             </Text>
           ) : null}
-          <Text style={styles.hint}>{t.loyalty.hint}</Text>
+          <Text style={styles.hint}>{canRefresh ? t.loyalty.hint : t.loyalty.hintNoRefresh}</Text>
         </View>
       ) : (
         <View style={styles.empty}>
@@ -100,6 +105,9 @@ export function LoyaltyCode({
         </View>
       )}
 
+      {action ? (
+        <Button label={action.label} color={accent} onPress={action.onPress} style={styles.action} />
+      ) : null}
       {warnLine ? <Text style={styles.warn}>{warnLine}</Text> : null}
       {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
     </Pressable>
@@ -157,6 +165,7 @@ const styles = StyleSheet.create({
   },
   emptyText: { color: colors.muted, textAlign: 'center', lineHeight: 20 },
   setupLink: { fontWeight: '700' },
+  action: { marginTop: spacing.md, marginBottom: 0 },
   status: { color: colors.muted, fontSize: 12, marginTop: 10, lineHeight: 16 },
   warn: { color: colors.warn, fontSize: 13, fontWeight: '700', marginTop: 10 },
 });

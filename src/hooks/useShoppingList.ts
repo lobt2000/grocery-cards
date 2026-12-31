@@ -13,6 +13,7 @@ import {
   restoreAutoState,
   setChecked,
   snoozeAuto,
+  unsnoozeAuto,
 } from '../db/shoppingList';
 import { loadSnapshot } from '../notifications/snapshotStore';
 import type { SaleSnapshotRow } from '../notifications/types';
@@ -95,7 +96,7 @@ export function useShoppingList() {
   );
 
   const lists = useMemo(
-    () => (src ? buildShoppingList({ ...src, now, filter }) : { toBuy: [], inBasket: [] }),
+    () => (src ? buildShoppingList({ ...src, now, filter }) : { toBuy: [], inBasket: [], hidden: [] }),
     [src, now, filter],
   );
 
@@ -123,6 +124,7 @@ export function useShoppingList() {
       ),
     [run],
   );
+  const unhide = useCallback((row: ShoppingRow) => run((db) => unsnoozeAuto(db, row.normName)), [run]);
   const snooze = useCallback(
     async (row: ShoppingRow) => {
       if (row.source !== 'auto') return;
@@ -150,6 +152,7 @@ export function useShoppingList() {
     setFilter,
     add,
     toggle,
+    unhide,
     snooze,
     toast,
     hideToast,

@@ -63,7 +63,7 @@ export function buildShoppingList(input: {
   state: ShoppingState[];
   now: Date;
   filter: ShoppingFilter;
-}): { toBuy: ShoppingRow[]; inBasket: ShoppingRow[] } {
+}): { toBuy: ShoppingRow[]; inBasket: ShoppingRow[]; hidden: ShoppingRow[] } {
   const today = dayKey(input.now);
   const sales = saleIndex(input.sales);
   const autoState = new Map(
@@ -71,6 +71,8 @@ export function buildShoppingList(input: {
   );
   const toBuy: ShoppingRow[] = [];
   const inBasket: ShoppingRow[] = [];
+  /** «Не потрібно» rows, so they can be brought back before their day comes. */
+  const hidden: ShoppingRow[] = [];
   // Every running-low name covers its manual twin, whether the auto row is to buy, in the basket,
   // snoozed or hidden after a tick — otherwise ticking the auto row would surface the twin unticked.
   const coveredByAuto = new Set(input.predictions.filter((p) => p.runningLow).map((p) => p.name));
@@ -78,7 +80,6 @@ export function buildShoppingList(input: {
   for (const p of input.predictions) {
     if (!p.runningLow) continue;
     const st = autoState.get(p.name);
-    if (st?.snoozedUntil && st.snoozedUntil > today) continue;
     const row: ShoppingRow = {
       key: `auto:${p.name}`,
       normName: p.name,
@@ -89,6 +90,10 @@ export function buildShoppingList(input: {
       checked: false,
       gapDays: p.gapDays,
     };
+    if (st?.snoozedUntil && st.snoozedUntil > today) {
+      hidden.push({ ...row, subtitle: ts.hiddenUntil(st.snoozedUntil) });
+      continue;
+    }
     if (st?.checkedAt) {
       const tickDay = dayKey(new Date(st.checkedAt));
       if (daysBetween(tickDay, today) < BASKET_DAYS) {
@@ -124,5 +129,5 @@ export function buildShoppingList(input: {
     rows
       .filter(keep)
       .map((r) => (filter === 'all' ? r : { ...r, sales: r.sales.filter((b) => b.store === filter) }));
-  return { toBuy: only(toBuy), inBasket: only(inBasket) };
+  return { toBuy: only(toBuy), inBasket: only(inBasket), hidden };
 }

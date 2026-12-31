@@ -9,6 +9,7 @@ import {
   restoreAutoState,
   setChecked,
   snoozeAuto,
+  unsnoozeAuto,
 } from '../../src/db/shoppingList';
 import { openDb } from './sqliteAdapter';
 
@@ -119,4 +120,17 @@ test('restoreAutoState puts back an earlier tick and snooze exactly', async () =
   await snoozeAuto(db, item, '2026-12-30', DAY2);
   await restoreAutoState(db, item.normName, before);
   assert.deepEqual(await loadShoppingState(db), [before]);
+});
+
+test('a hidden item comes back with unsnoozeAuto or by adding it again', async () => {
+  const { db } = await fresh();
+  const item = { normName: 'хліб', displayName: 'ХЛІБ' };
+  const hiddenUntil = async () => (await loadShoppingState(db)).find((s) => s.source === 'auto')?.snoozedUntil;
+  await snoozeAuto(db, item, '2027-01-22', DAY1);
+  assert.equal(await hiddenUntil(), '2027-01-22');
+  await unsnoozeAuto(db, 'хліб');
+  assert.equal(await hiddenUntil(), null);
+  await snoozeAuto(db, item, '2027-01-22', DAY1);
+  await addManualItem(db, ' Хліб ', DAY1);
+  assert.equal(await hiddenUntil(), null);
 });

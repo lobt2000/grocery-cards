@@ -27,9 +27,12 @@ function badgeText(b: SaleBadge): string {
   return b.cents ? `${base} ${formatMoneyUah(b.cents)}` : base;
 }
 
+type ListSection = { key: string; title: string; data: ShoppingRow[] };
+
 export function ShoppingListScreen() {
   const list = useShoppingList();
   const [text, setText] = useState('');
+  const [showHidden, setShowHidden] = useState(false);
 
   const submit = () => {
     const value = text;
@@ -38,9 +41,12 @@ export function ShoppingListScreen() {
     void list.add(value);
   };
 
-  const sections = [
+  const sections: ListSection[] = [
     { key: 'toBuy', title: ts.toBuy, data: list.toBuy },
     ...(list.inBasket.length ? [{ key: 'inBasket', title: ts.inBasket, data: list.inBasket }] : []),
+    ...(list.hidden.length
+      ? [{ key: 'hidden', title: ts.hidden(list.hidden.length), data: showHidden ? list.hidden : [] }]
+      : []),
   ];
 
   const emptyText = !list.hasHistory
@@ -49,7 +55,25 @@ export function ShoppingListScreen() {
       ? ts.emptyNothing
       : ts.emptyFilter;
 
-  const renderRow = ({ item }: { item: ShoppingRow }) => {
+  const renderHidden = (item: ShoppingRow) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={ts.restoreHint}
+      onPress={() => void list.unhide(item)}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    >
+      <Ionicons name="arrow-undo-outline" size={24} color={colors.primary} />
+      <View style={styles.rowBody}>
+        <Text style={[styles.name, styles.hiddenName]} numberOfLines={2}>
+          {item.title}
+        </Text>
+        {item.subtitle ? <Text style={styles.meta}>{`${item.subtitle} · ${ts.restoreHint}`}</Text> : null}
+      </View>
+    </Pressable>
+  );
+
+  const renderRow = ({ item, section }: { item: ShoppingRow; section: ListSection }) => {
+    if (section.key === 'hidden') return renderHidden(item);
     const canSnooze = item.source === 'auto' && !item.checked;
     return (
       <Pressable
@@ -149,7 +173,21 @@ export function ShoppingListScreen() {
         ListHeaderComponent={header}
         keyboardShouldPersistTaps="handled"
         stickySectionHeadersEnabled={false}
-        renderSectionHeader={({ section }) => <Text style={styles.section}>{section.title}</Text>}
+        renderSectionHeader={({ section }) =>
+          section.key === 'hidden' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showHidden }}
+              onPress={() => setShowHidden((v) => !v)}
+              style={styles.hiddenHeader}
+            >
+              <Text style={[styles.section, styles.hiddenTitle]}>{section.title}</Text>
+              <Ionicons name={showHidden ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
+            </Pressable>
+          ) : (
+            <Text style={styles.section}>{section.title}</Text>
+          )
+        }
         renderSectionFooter={({ section }) =>
           section.key === 'toBuy' && section.data.length === 0 ? <Text style={styles.empty}>{emptyText}</Text> : null
         }
@@ -196,6 +234,9 @@ const styles = StyleSheet.create({
   rowBody: { flex: 1 },
   name: { color: colors.text, fontWeight: '700', fontSize: 15 },
   done: { color: colors.muted, textDecorationLine: 'line-through' },
+  hiddenHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  hiddenTitle: { color: colors.muted },
+  hiddenName: { color: colors.muted },
   meta: { ...textStyles.caption, marginTop: 2 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
   badge: {

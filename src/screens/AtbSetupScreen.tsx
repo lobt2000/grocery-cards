@@ -2,15 +2,17 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { clearAtbAuth, getAtbBearer, requestAtbOtp, verifyAtbOtp } from '../atb/auth';
-import { fetchAndStoreAtbLoyaltyCode } from '../atb/profile';
+import { importAtbTillCode } from '../atb/importTillCode';
 import { syncAtbReceipts } from '../atb/receipts';
+import { atbValidity, parseAtbTillCode } from '../atb/tillCode';
 import { Button } from '../components/ui/Button';
 import { TextField } from '../components/ui/TextField';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { afterStoreSync } from '../sync/receipts';
 import { TillCode } from '../components/TillCode';
 import { t } from '../i18n/uk';
-import { normalizeCardPayload, secrets } from '../storage/secrets';
+import { secrets } from '../storage/secrets';
+import { openAtbApp } from '../till/officialApps';
 import { colors, radius, spacing } from '../theme';
 
 export function AtbSetupScreen() {
@@ -54,15 +56,6 @@ export function AtbSetupScreen() {
       await verifyAtbOtp(otp);
       let syncNote = '';
       try {
-        const code = await fetchAndStoreAtbLoyaltyCode();
-        if (code) {
-          setSavedQr(code);
-          syncNote += t.atbSetup.profileQr;
-        }
-      } catch {
-        // optional
-      }
-      try {
         const sync = afterStoreSync(await syncAtbReceipts());
         syncNote += t.atbSetup.syncedReceipts(sync.inserted, sync.updated, sync.fetched);
       } catch (e) {
@@ -74,26 +67,29 @@ export function AtbSetupScreen() {
 
   const syncOnly = () =>
     run(async () => {
-      try {
-        const code = await fetchAndStoreAtbLoyaltyCode();
-        if (code) setSavedQr(code);
-      } catch {
-        // optional
-      }
       const sync = afterStoreSync(await syncAtbReceipts());
       setMsg(t.atbSetup.receiptsLine(sync.inserted, sync.updated, sync.fetched));
     });
 
-  const saveManual = async () => {
-    const normalized = normalizeCardPayload(manual);
-    if (normalized.length < 4) {
-      setMsg(t.atbSetup.tillShort);
-      return;
-    }
-    await secrets.setAtbCardPayload(normalized);
-    setSavedQr(normalized);
-    setMsg(t.atbSetup.qrSaved);
+  const showSaved = (code: string) => {
+    setSavedQr(code);
+    setMsg(t.atbSetup.imported(atbValidity(code, new Date())?.text ?? ''));
   };
+
+  const importImage = () =>
+    run(async () => {
+      const imported = await importAtbTillCode();
+      if (imported) showSaved(imported.code);
+    });
+
+  const saveManual = () =>
+    run(async () => {
+      const parsed = parseAtbTillCode(manual);
+      if (!parsed) throw new Error(t.atbSetup.notTillCode);
+      await secrets.setAtbCardPayload(parsed.code);
+      setManual('');
+      showSaved(parsed.code);
+    });
 
   const logout = async () => {
     await clearAtbAuth();
@@ -147,12 +143,12 @@ export function AtbSetupScreen() {
           <Text style={styles.qrLabel}>{t.atbSetup.yourQr}</Text>
           <TillCode store="atb" value={savedQr} size={180} />
           <Text style={styles.hint} numberOfLines={2}>
-            {savedQr.length > 36 ? `${savedQr.slice(0, 18)}…${savedQr.slice(-12)}` : savedQr}
+            {atbValidity(savedQr, new Date())?.text}
           </Text>
           <Button
             variant="secondary"
             label={t.atbSetup.openFullscreen}
-            onPress={() => router.push({ pathname: '/fullscreen', params: { store: 'atb', payload: savedQr } })}
+            onPress={() => router.push({ pathname: '/fullscreen', params: { store: 'atb' } })}
           />
         </View>
       ) : null}
@@ -192,6 +188,9 @@ export function AtbSetupScreen() {
 
       <Text style={[styles.label, { marginTop: spacing.sm }]}>{t.atbSetup.tillLabel}</Text>
       <Text style={styles.hint}>{t.atbSetup.tillHint}</Text>
+      <Button variant="secondary" label={t.atbSetup.openAtb} onPress={() => void openAtbApp()} />
+      <Button label={t.atbSetup.pickImage} color={colors.atb} busy={busy} onPress={importImage} />
+      <Text style={styles.hint}>{t.atbSetup.pasteLabel}</Text>
       <TextField
         value={manual}
         onChangeText={setManual}
@@ -199,7 +198,7 @@ export function AtbSetupScreen() {
         autoCapitalize="none"
         autoCorrect={false}
       />
-      <Button variant="secondary" label={t.atbSetup.saveTill} onPress={saveManual} />
+      <Button variant="secondary" label={t.atbSetup.saveTill} disabled={busy || !manual.trim()} onPress={saveManual} />
       <Button
         variant="link"
         label={t.atbSetup.clearTill}

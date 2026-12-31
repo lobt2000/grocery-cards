@@ -5,7 +5,7 @@ import type { WidgetModel } from './model';
 
 const hex = (c: string) => c as HexColor;
 
-/** Headless widget layout: Silpo barcode on the left, ATB "open fresh code" tile on the right. */
+/** Headless widget layout: Silpo barcode on the left, ATB "open code" tile on the right. */
 export function CardsWidget({ model }: { model: WidgetModel }) {
   const { silpo, atb } = model;
   return (
