@@ -1,4 +1,4 @@
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { BackupSection } from '../components/BackupSection';
 import { LoyaltyCode } from '../components/LoyaltyCode';
@@ -8,7 +8,16 @@ import { openSilpoQr } from '../till/officialApps';
 import { colors, spacing, textStyles } from '../theme';
 
 function openFullscreen(store: 'silpo' | 'atb') {
-  router.push({ pathname: '/fullscreen', params: { store } });
+  // navigate, not push: a fast second tap must not open the code twice.
+  router.navigate({ pathname: '/fullscreen', params: { store } });
+}
+
+function HomeLink({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="link" onPress={onPress} style={({ pressed }) => [styles.linkBox, pressed && styles.pressed]}>
+      <Text style={styles.link}>{label}</Text>
+    </Pressable>
+  );
 }
 
 export function HomeScreen() {
@@ -38,6 +47,11 @@ export function HomeScreen() {
     >
       <Text style={styles.title}>{t.brand}</Text>
       <Text style={styles.sub}>{t.home.subtitle}</Text>
+      {syncMsg ? (
+        <Text style={styles.sync} accessibilityLiveRegion="polite">
+          {syncMsg}
+        </Text>
+      ) : null}
 
       {/* The card you're more likely to need right now goes on top. */}
       {(firstStore === 'atb' ? (['atb', 'silpo'] as const) : (['silpo', 'atb'] as const)).map((store) =>
@@ -75,19 +89,10 @@ export function HomeScreen() {
       )}
 
       <View style={styles.row}>
-        <Text style={styles.link} onPress={() => router.push('/silpo-setup')}>
-          {t.home.silpoSetup}
-        </Text>
-        <Text style={styles.link} onPress={() => router.push('/atb-setup')}>
-          {t.home.atbSetup}
-        </Text>
-        <Text style={styles.link} onPress={() => router.push('/status')}>
-          {t.home.status}
-        </Text>
+        <HomeLink label={t.home.silpoSetup} onPress={() => router.push('/silpo-setup')} />
+        <HomeLink label={t.home.atbSetup} onPress={() => router.push('/atb-setup')} />
+        <HomeLink label={t.home.status} onPress={() => router.push('/status')} />
       </View>
-
-      {busy ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.md }} /> : null}
-      {syncMsg ? <Text style={styles.sync}>{syncMsg}</Text> : null}
 
       <BackupSection />
     </ScrollView>
@@ -99,7 +104,9 @@ const styles = StyleSheet.create({
   content: { padding: spacing.xl, paddingBottom: 40 },
   title: { ...textStyles.title, marginBottom: 6 },
   sub: { color: colors.muted, marginBottom: 18, lineHeight: 20 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.sm },
+  row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.lg },
+  linkBox: { minHeight: 44, justifyContent: 'center' },
+  pressed: { opacity: 0.6 },
   link: textStyles.link,
-  sync: { ...textStyles.caption, marginTop: 14 },
+  sync: { color: colors.info, fontSize: 13, lineHeight: 18, marginBottom: 14 },
 });

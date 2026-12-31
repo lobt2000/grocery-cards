@@ -45,6 +45,9 @@ import {
 } from '../sync/saleMatches';
 
 
+/** After a scan that missed a store, returning to the tab retries no sooner than this. */
+const RETRY_AFTER_FAILURE_MS = 10 * 60_000;
+
 export function useProposals() {
   const [matches, setMatches] = useState<SaleMatch[]>([]);
   const [lists, setLists] = useState<{ often: ItemStat[]; all: ItemStat[] }>({
@@ -72,6 +75,7 @@ export function useProposals() {
   const [topRun] = useState(createGeneration);
   const [promoRun] = useState(createGeneration);
   const builtAtRef = useRef<string | null>(null);
+  const failedAt = useRef<number | null>(null);
   /** Читання збереженого списку — один раз за життя хука. */
   const savedLoad = useRef<Promise<void> | null>(null);
 
@@ -162,7 +166,10 @@ export function useProposals() {
       setMatches((prev) => keepFailedStoreSales(prev, result.matches, result.failedStores));
       setPicks(new Map());
       applyPrices(result.oftenBuyPrices);
-      markBuilt(new Date().toISOString());
+      // «Оновлено» only for a complete scan of a non-empty history; otherwise a later visit retries.
+      const complete = result.failedStores.length === 0;
+      failedAt.current = complete ? null : Date.now();
+      if (complete && result.scanned > 0) markBuilt(new Date().toISOString());
       setMsg(
         result.failedStores.length
           ? t.proposals.partial(result.failedStores.map((s) => t.stores[s]).join(', '))
@@ -170,6 +177,7 @@ export function useProposals() {
       );
       await loadLocal();
     } catch {
+      failedAt.current = Date.now();
       if (priceRun.isCurrent(id)) setMsg(refreshFailedText(builtAtRef.current != null));
     } finally {
       busyRef.current = false;
@@ -194,7 +202,9 @@ export function useProposals() {
     })().catch(() => {});
     // Resolves once the scan (if any) has started, so prices loaded next know about it.
     return savedLoad.current.then(() => {
-      if (shouldAutoRefresh(builtAtRef.current, new Date())) void scanOffers();
+      const justFailed =
+        failedAt.current != null && Math.abs(Date.now() - failedAt.current) < RETRY_AFTER_FAILURE_MS;
+      if (!justFailed && shouldAutoRefresh(builtAtRef.current, new Date())) void scanOffers();
     });
   }, [markBuilt, scanOffers]);
 

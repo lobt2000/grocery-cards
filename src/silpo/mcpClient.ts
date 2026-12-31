@@ -2,10 +2,11 @@ import { CARD_SOURCE_API, CARD_SOURCE_MANUAL, secrets } from '../storage/secrets
 import { pickCardPayload } from './cardPicker';
 import { getSyncState, setSyncState, upsertReceipts, type ReceiptInput } from '../db/database';
 import { appendDiagnostic } from '../sync/diagnostics';
-import { createAttemptTracker, isAuthError } from '../util/http';
+import { AuthError, createAttemptTracker, isAuthError } from '../util/http';
 import { pickBestObjectArray, pickBestOrderArray, summarizeShape } from '../util/jsonShape';
 import { toCents } from '../util/money';
 import { clearSilpoContextCache, resolveSilpoContext } from './context';
+import { isCancelledOrder, orderStatuses } from './orderStatus';
 import { mcpCall } from './rpc';
 
 export { pickCardPayload } from './cardPicker';
@@ -28,6 +29,8 @@ export async function fetchAndStoreSilpoLoyaltyCard(opts?: {
   keepManual?: boolean;
 }): Promise<string> {
   const data = await mcpCall('silpo_get_loyalty_info');
+  // Logged out while the request was running: saving now would bring the removed card back.
+  if (!(await secrets.getSilpoAccessToken())) throw new AuthError('Сільпо: немає входу');
   const picked = pickCardPayload(data);
   await appendDiagnostic({
     store: 'silpo',
@@ -40,9 +43,9 @@ export async function fetchAndStoreSilpoLoyaltyCard(opts?: {
   if (!picked) {
     // Keep a previously working (e.g. manually entered) code rather than wiping it.
     throw new Error(
-      `Loyalty info returned but no card/QR field found. Raw keys: ${
+      `Сільпо не повернуло номер картки (поля: ${
         data && typeof data === 'object' ? Object.keys(data as object).join(', ') : typeof data
-      }`,
+      })`,
     );
   }
   if (opts?.keepManual && (await secrets.getSilpoCardSource()) === CARD_SOURCE_MANUAL) {
@@ -133,17 +136,27 @@ function mapOrderLike(order: unknown, store: 'silpo' = 'silpo'): ReceiptInput | 
 async function ingestOrders(
   data: unknown,
   label: string,
-  opts?: { quiet?: boolean },
+  opts?: {
+    quiet?: boolean;
+    /** Online orders: one without a single product (as cancelled ones come) is not a purchase. */
+    needItems?: boolean;
+    /** Counts each order status seen, for diagnostics. */
+    statuses?: Map<string, number>;
+  },
 ): Promise<{ inserted: number; candidates: number; unmapped: number; dup: number }> {
   const orders = extractOrders(data);
   const receipts: ReceiptInput[] = [];
   let unmapped = 0;
   for (const order of orders) {
+    const status = orderStatuses(order).join('/').slice(0, 60) || '—';
+    opts?.statuses?.set(status, (opts.statuses.get(status) ?? 0) + 1);
+    if (isCancelledOrder(order)) continue;
     const mapped = mapOrderLike(order);
     if (!mapped) {
       unmapped += 1;
       continue;
     }
+    if (opts?.needItems && !mapped.items?.length) continue;
     receipts.push(mapped);
   }
   const inserted = (await upsertReceipts(receipts)).filter(Boolean).length;
@@ -166,6 +179,8 @@ async function ingestOrders(
 const SILPO_OFFLINE_PAGE = 10;
 /** ~500 receipts ≈ 6+ months of history. */
 const SILPO_OFFLINE_MAX_PAGES = 50;
+/** Online orders: far fewer than receipts, so a short walk covers them. */
+const SILPO_ONLINE_MAX_PAGES = 20;
 /** Incremental: stop after this many consecutive pages with only known receipts. */
 const SILPO_KNOWN_PAGES_STOP = 2;
 /** `sync_state.cursor` value once the full history has been walked with the correct page size. */
@@ -182,7 +197,12 @@ function newestBoughtAt(orders: unknown[]): string | null {
   return best;
 }
 
-export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note?: string }> {
+export async function syncSilpoOfflineOrders(): Promise<{
+  inserted: number;
+  note?: string;
+  /** In-store receipts could not be loaded this time (online orders were). */
+  offlineFailed: boolean;
+}> {
   try {
     let inserted = 0;
     let unmapped = 0;
@@ -191,16 +211,31 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
     const attempts = createAttemptTracker();
 
     try {
-      const online = await mcpCall('silpo_get_my_online_orders', {
-        limit: SILPO_OFFLINE_PAGE,
-        offset: 0,
+      let known = 0;
+      const statuses = new Map<string, number>();
+      for (let page = 0; page < SILPO_ONLINE_MAX_PAGES; page += 1) {
+        const offset = page * SILPO_OFFLINE_PAGE;
+        const online = await mcpCall('silpo_get_my_online_orders', { limit: SILPO_OFFLINE_PAGE, offset });
+        const r = await ingestOrders(online, 'online_orders', {
+          quiet: page > 0,
+          needItems: true,
+          statuses,
+        });
+        attempts.ok();
+        inserted += r.inserted;
+        unmapped += r.unmapped;
+        dup += r.dup;
+        notes.push(`online@${offset} +${r.inserted}/${r.candidates} unmapped=${r.unmapped} dup=${r.dup}`);
+        if (r.candidates < SILPO_OFFLINE_PAGE) break;
+        // Two pages of known orders in a row: nothing older is new (or the API ignores `offset`).
+        known = r.inserted === 0 ? known + 1 : 0;
+        if (known >= SILPO_KNOWN_PAGES_STOP) break;
+      }
+      await appendDiagnostic({
+        store: 'silpo',
+        at: new Date().toISOString(),
+        summary: `online statuses: ${[...statuses].map(([s, n]) => `${s} ×${n}`).join(', ')}`,
       });
-      const r = await ingestOrders(online, 'online_orders');
-      attempts.ok();
-      inserted += r.inserted;
-      unmapped += r.unmapped;
-      dup += r.dup;
-      notes.push(`online +${r.inserted}/${r.candidates} unmapped=${r.unmapped} dup=${r.dup}`);
     } catch (e) {
       if (isAuthError(e)) throw e;
       notes.push(attempts.fail('online', e));
@@ -269,9 +304,10 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
     attempts.assertAnySucceeded();
 
     await setSyncState('silpo', {
-      lastOkAt: new Date().toISOString(),
+      // Without the in-store receipts this was not a successful sync: keep the last good time.
+      ...(offlineFailed ? {} : { lastOkAt: new Date().toISOString() }),
       lastError:
-        inserted === 0 && unmapped > 0
+        offlineFailed || (inserted === 0 && unmapped > 0)
           ? notes.join(' | ')
           : `ok; inserted=${inserted} unmapped=${unmapped} dup=${dup}${newest ? `; newest=${newest.slice(0, 10)}` : ''}`,
       // Unfinished walk (interrupted backfill, or a failed page mid-incremental): the next sync
@@ -279,7 +315,7 @@ export async function syncSilpoOfflineOrders(): Promise<{ inserted: number; note
       cursor: (backfill && !backfilled) || offlineFailed ? '0' : SILPO_BACKFILL_DONE,
     });
 
-    return { inserted, note: notes.join(' · ') };
+    return { inserted, note: notes.join(' · '), offlineFailed };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await setSyncState('silpo', { lastError: message });

@@ -66,7 +66,7 @@ export function LoyaltyCode({
                 if (!refreshing) onRefresh();
               }}
               accessibilityState={{ busy: refreshing, disabled: refreshing }}
-              hitSlop={10}
+              hitSlop={12}
               style={[styles.refreshBtn, { borderColor: accent }]}
               accessibilityRole="button"
               accessibilityLabel={t.loyalty.refresh}

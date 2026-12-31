@@ -132,7 +132,7 @@ export async function fetchWithAuth(
   opts: { service: string; timeoutMs?: number },
 ): Promise<Response> {
   const token = await session.getToken();
-  if (!token) throw new AuthError(`${opts.service} not logged in`);
+  if (!token) throw new AuthError(`${opts.service}: немає входу`);
 
   const send = (bearer: string) =>
     fetchWithTimeout(
@@ -148,7 +148,7 @@ export async function fetchWithAuth(
   if (res.status === 401) {
     const next = await session.forceRefresh(token);
     if (next && next !== token) res = await send(next);
-    if (res.status === 401) throw new AuthError(`${opts.service} session expired — log in again`);
+    if (res.status === 401) throw new AuthError(`${opts.service}: сесія завершилась — увійдіть знову`);
   }
   return res;
 }
@@ -188,7 +188,7 @@ export async function postTokenForm(
   );
   const text = await res.text();
   if (!res.ok) {
-    throw new HttpError(`Token request failed (${res.status})`, res.status, text.slice(0, 300));
+    throw new HttpError(`Сервер входу відповів помилкою ${res.status}`, res.status, text.slice(0, 300));
   }
   let json: unknown;
   try {
@@ -197,7 +197,7 @@ export async function postTokenForm(
     json = null;
   }
   if (!json || typeof json !== 'object') {
-    throw new HttpError('Token response is not JSON', res.status, text.slice(0, 300));
+    throw new HttpError('Незрозуміла відповідь сервера входу', res.status, text.slice(0, 300));
   }
   return json as OAuthTokenJson;
 }

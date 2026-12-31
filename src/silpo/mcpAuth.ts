@@ -4,6 +4,7 @@ import { secrets } from '../storage/secrets';
 import { fetchWithTimeout } from '../util/fetchTimeout';
 import {
   createTokenSession,
+  HttpError,
   expiresAtFrom,
   postTokenForm,
   type OAuthTokenJson,
@@ -58,7 +59,7 @@ async function ensureClient(): Promise<{ clientId: string; clientSecret?: string
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Silpo MCP register failed (${res.status}): ${body.slice(0, 300)}`);
+    throw new Error(`Сільпо не дозволило вхід (${res.status}): ${body.slice(0, 300)}`);
   }
 
   const json = (await res.json()) as {
@@ -91,17 +92,32 @@ function extractCodeFromUrl(url: string): string | null {
   }
 }
 
+/**
+ * Silpo no longer knows our registered client: forget it, or every later login would reuse the dead
+ * id. The next login registers a new one.
+ */
+async function forgetRejectedClient(e: unknown): Promise<void> {
+  if (!(e instanceof HttpError) || !e.body.includes('invalid_client')) return;
+  await secrets.setSilpoClientId(null);
+  await secrets.setSilpoClientSecret(null);
+}
+
 /** Same client authentication as expo-auth-session: Basic when there is a secret. */
-function requestToken(
+async function requestToken(
   params: Record<string, string>,
   clientId: string,
   clientSecret: string | undefined,
 ): Promise<OAuthTokenJson> {
-  return clientSecret
-    ? postTokenForm(TOKEN_URL, params, {
-        Authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
-      })
-    : postTokenForm(TOKEN_URL, { ...params, client_id: clientId });
+  try {
+    return await (clientSecret
+      ? postTokenForm(TOKEN_URL, params, {
+          Authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
+        })
+      : postTokenForm(TOKEN_URL, { ...params, client_id: clientId }));
+  } catch (e) {
+    await forgetRejectedClient(e);
+    throw e;
+  }
 }
 
 function exchangeCode(
@@ -129,7 +145,7 @@ async function storeExpiry(expiresIn: unknown): Promise<void> {
 }
 
 async function persistTokens(tokens: OAuthTokenJson): Promise<string> {
-  if (!tokens.access_token) throw new Error('No access token from Silpo MCP');
+  if (!tokens.access_token) throw new Error('Сільпо не видало токен входу — спробуйте ще раз');
   await secrets.setSilpoAccessToken(tokens.access_token);
   await secrets.setSilpoRefreshToken(tokens.refresh_token ?? null);
   await storeExpiry(tokens.expires_in);
@@ -149,13 +165,13 @@ export const silpoSession = createTokenSession<OAuthTokenJson>({
   },
   async request(refreshToken) {
     const clientId = await secrets.getSilpoClientId();
-    if (!clientId) throw new Error('Silpo OAuth client missing');
+    if (!clientId) throw new Error('Немає даних для входу в Сільпо — увійдіть знову');
     const tokens = await requestToken(
       { grant_type: 'refresh_token', refresh_token: refreshToken },
       clientId,
       (await secrets.getSilpoClientSecret()) ?? undefined,
     );
-    if (!tokens.access_token) throw new Error('No access token from Silpo MCP');
+    if (!tokens.access_token) throw new Error('Сільпо не видало токен входу — спробуйте ще раз');
     return tokens;
   },
   async save(tokens) {
@@ -209,10 +225,10 @@ export async function loginWithSilpoMcp(): Promise<{ accessToken: string }> {
 
   if (!code) {
     if (result.type === 'dismiss' || result.type === 'cancel') {
-      throw new Error('Login cancelled');
+      throw new Error('Вікно входу закрито. Якщо ви вже увійшли, вставте скопійоване посилання нижче.');
     }
     throw new Error(
-      'Browser did not return to the app. Copy the address bar URL (starts with http://127.0.0.1) and paste it below.',
+      'Браузер не повернувся в застосунок. Скопіюйте адресу (починається з http://127.0.0.1) і вставте нижче.',
     );
   }
 
@@ -230,12 +246,12 @@ export async function loginWithSilpoMcp(): Promise<{ accessToken: string }> {
 /** Finish login when Custom Tabs does not return — paste http://127.0.0.1/silpo-oauth?code=... */
 export async function completeSilpoLoginFromRedirectUrl(redirectUrl: string): Promise<{ accessToken: string }> {
   const code = extractCodeFromUrl(redirectUrl.trim());
-  if (!code) throw new Error('No code= in that URL');
+  if (!code) throw new Error('У цьому посиланні немає code= — скопіюйте адресу повністю');
 
   const { clientId, clientSecret } = await ensureClient();
   const codeVerifier = await secrets.getRaw(PKCE_VERIFIER_KEY);
   if (!codeVerifier) {
-    throw new Error('Login session expired — tap “Log in with Silpo” again, then paste the URL.');
+    throw new Error('Ця спроба входу вже недійсна — натисніть «Увійти через Сільпо» ще раз');
   }
 
   const tokenResult = await exchangeCode(code, clientId, clientSecret, getRedirectUri(), codeVerifier);

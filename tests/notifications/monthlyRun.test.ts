@@ -19,6 +19,7 @@ function deps(over: Partial<MonthlyDeps> = {}): { d: MonthlyDeps; calls: string[
     },
     syncReceipts: async () => {
       calls.push('sync');
+      return true;
     },
     getSpend: async () => {
       calls.push('spend');
@@ -47,14 +48,34 @@ test('already sent for last month: no sync, no queries', async () => {
   assert.deepEqual(calls, []);
 });
 
-test('a failed sync still sends from what is stored', async () => {
-  const { d, sent } = deps({
-    syncReceipts: async () => {
+test('a failed sync postpones the summary, then day 4 sends from what is stored', async () => {
+  for (const syncReceipts of [
+    async () => false,
+    async () => {
       throw new Error('offline');
     },
-  });
-  assert.equal(await runMonthlySummaryWith(d, NOW), true);
-  assert.equal(sent.length, 1);
+  ]) {
+    const { d, calls, sent } = deps({ syncReceipts });
+    assert.equal(await runMonthlySummaryWith(d, NOW), false);
+    assert.deepEqual([sent, calls], [[], []]);
+    assert.equal(await runMonthlySummaryWith(d, new Date(2027, 0, 4, 9, 0)), true);
+    assert.equal(sent.length, 1);
+  }
+});
+
+test('nothing goes out in the first hours of the month', async () => {
+  const { d, calls } = deps();
+  assert.equal(await runMonthlySummaryWith(d, new Date(2027, 0, 1, 0, 20)), false);
+  assert.deepEqual(calls, []);
+  assert.equal(await runMonthlySummaryWith(d, new Date(2027, 0, 1, 9, 0)), true);
+});
+
+test('a month without receipts stops asking after the waiting days', async () => {
+  const { d, calls } = deps({ getSpend: async () => [] });
+  await runMonthlySummaryWith(d, NOW);
+  assert.deepEqual(calls, ['sync']);
+  await runMonthlySummaryWith(d, new Date(2027, 0, 4, 9, 0));
+  assert.ok(calls.includes('set:2026-12'));
 });
 
 test('first run only records the previous month', async () => {

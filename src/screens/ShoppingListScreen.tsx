@@ -250,7 +250,8 @@ const styles = StyleSheet.create({
   addButton: { minHeight: 50 },
   filters: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm },
   chip: {
-    paddingVertical: 8,
+    minHeight: 40,
+    justifyContent: 'center',
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,

@@ -7,6 +7,9 @@ import { t } from '../i18n/uk';
 import { getDiagnostics } from '../sync/diagnostics';
 import { secrets } from '../storage/secrets';
 import { colors, spacing } from '../theme';
+import { formatDateUk } from '../util/formatDateUk';
+
+const when = (iso: string | null | undefined) => (iso ? formatDateUk(iso) : '—');
 
 export function StatusScreen() {
   const [lines, setLines] = useState<string[]>([]);
@@ -23,31 +26,32 @@ export function StatusScreen() {
         const atbId = await secrets.getAtbIdToken();
         const silpoSync = await getSyncState('silpo');
         const atbSync = await getSyncState('atb');
-        // Network probe — never let it block or break the rest of the status page.
-        const atbCatalog = await probeAtbCatalog().catch((e: unknown) => ({
-          ok: false,
-          detail: e instanceof Error ? e.message : String(e),
-        }));
         const silpoCount = await countReceipts('silpo');
         const atbCount = await countReceipts('atb');
         if (!active) return;
-        setLines([
+        const local = [
           t.status.silpoCard(Boolean(silpoCard)),
           t.status.silpoLogin(Boolean(silpoToken)),
           t.status.silpoReceipts(silpoCount),
-          t.status.silpoLastOk(silpoSync?.last_ok_at ?? '—'),
+          t.status.silpoLastOk(when(silpoSync?.last_ok_at)),
           t.status.silpoLastErr(silpoSync?.last_error ?? '—'),
           t.status.atbPhone(atbPhone ?? '—'),
           t.status.atbLogin(Boolean(atbId)),
           t.status.atbCode(Boolean(atb)),
           t.status.atbReceipts(atbCount),
-          t.status.atbLastOk(atbSync?.last_ok_at ?? '—'),
+          t.status.atbLastOk(when(atbSync?.last_ok_at)),
           t.status.atbLastErr(atbSync?.last_error ?? '—'),
-          t.status.atbCatalog(atbCatalog.ok, atbCatalog.detail),
-        ]);
+        ];
+        setLines([...local, t.status.checking]);
         const d = await getDiagnostics();
         if (!active) return;
-        setDiags(d.map((x) => `[${x.store}] ${x.at.slice(11, 19)} ${x.summary}`));
+        setDiags(d.map((x) => `[${t.stores[x.store]}] ${when(x.at)} · ${x.summary}`));
+        // Last: this one asks the network, the rest is already on screen.
+        const catalog = await probeAtbCatalog().catch((e: unknown) => ({
+          ok: false,
+          detail: e instanceof Error ? e.message : String(e),
+        }));
+        if (active) setLines([...local, t.status.atbCatalog(catalog.ok, catalog.detail)]);
       })().catch((e) => {
         if (active) setDiags([e instanceof Error ? e.message : String(e)]);
       });

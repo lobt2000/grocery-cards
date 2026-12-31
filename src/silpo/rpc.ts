@@ -31,7 +31,7 @@ export async function mcpCall(
         params: { name: tool, arguments: args },
       }),
     },
-    { service: 'Silpo', timeoutMs: opts?.timeoutMs ?? 15_000 },
+    { service: 'Сільпо', timeoutMs: opts?.timeoutMs ?? 15_000 },
   );
 
   if (!res.ok) {

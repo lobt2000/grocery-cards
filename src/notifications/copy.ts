@@ -1,6 +1,6 @@
 import type { SaleChange } from './types';
 
-export const IMMEDIATE_TITLE = 'Нові акції для тебе';
+export const IMMEDIATE_TITLE = 'Нові акції для вас';
 export const DIGEST_TITLE = 'Акції на сьогодні';
 
 export function formatImmediateBody(changes: SaleChange[]): string {
@@ -35,7 +35,7 @@ function itemsWord(n: number): string {
 }
 
 export function formatDigestBody(count: number, names: string[]): string {
-  const head = `${count} ${itemsWord(count)} з твого списку на акції`;
+  const head = `${count} ${itemsWord(count)} з вашого списку на акції`;
   const sample = names.filter(Boolean).slice(0, 2);
   return sample.length ? `${head} · ${sample.join(', ')}` : head;
 }

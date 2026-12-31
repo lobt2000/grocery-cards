@@ -112,9 +112,9 @@ async function loadContext(call: McpCaller): Promise<SilpoContext> {
       : pickBestObjectArray(branches)
   ) as Record<string, unknown>[];
   const branch = list[0];
-  if (!branch) throw new Error('No Silpo pickup branches — cannot build order context');
+  if (!branch) throw new Error('Сільпо не повернуло жодного магазину — чеки зараз недоступні');
   const branchId = String(branch.branchId ?? branch.id ?? '');
-  if (!branchId) throw new Error('Pickup branch missing id');
+  if (!branchId) throw new Error('Сільпо повернуло магазин без номера — чеки зараз недоступні');
 
   const start = new Date();
   start.setUTCDate(start.getUTCDate() + 1);

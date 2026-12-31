@@ -10,6 +10,7 @@ export const tn = {
     bell: 'Сповіщення про ціну',
     saved: (cents: number) => `Сповіщу, коли ціна ≤ ${(cents / 100).toFixed(2)} ₴`,
     removed: 'Сповіщення про ціну вимкнено',
+    saveFailed: 'Не вдалося зберегти сповіщення про ціну',
     needPermission: 'Без дозволу на сповіщення нагадати не вийде',
     listTitle: 'Мої сповіщення про ціну',
     listRow: (name: string, cents: number) => `${name} — ≤ ${(cents / 100).toFixed(2)} ₴`,

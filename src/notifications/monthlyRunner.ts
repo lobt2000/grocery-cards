@@ -9,6 +9,9 @@ import { presentText } from './presenter';
 import { getNotifySettings } from './settings';
 
 const LAST_SENT_KEY = 'monthlySummary.lastMonth.v1';
+/** Every opening of the app asks; a try syncs all receipts, so repeat a postponed one hourly at most. */
+const RETRY_MS = 60 * 60_000;
+let lastSyncAt = 0;
 
 /**
  * Sends «Підсумок місяця» for last month once (first run on/after the 1st: background task or
@@ -16,7 +19,7 @@ const LAST_SENT_KEY = 'monthlySummary.lastMonth.v1';
  */
 export function runMonthlySummary(now: Date = new Date()): Promise<boolean> {
   return singleFlight('monthly-summary', async () => {
-    if (Platform.OS === 'web') return false;
+    if (Platform.OS === 'web' || Math.abs(now.getTime() - lastSyncAt) < RETRY_MS) return false;
     try {
       return await runMonthlySummaryWith(
         {
@@ -24,7 +27,8 @@ export function runMonthlySummary(now: Date = new Date()): Promise<boolean> {
           getLastSent: () => AsyncStorage.getItem(LAST_SENT_KEY),
           setLastSent: (m) => AsyncStorage.setItem(LAST_SENT_KEY, m),
           syncReceipts: async () => {
-            await syncAllReceipts({ rebuildStats: false });
+            lastSyncAt = now.getTime();
+            return (await syncAllReceipts({ rebuildStats: false })).failed.length === 0;
           },
           getSpend: () => getMonthlySpend(3),
           getRows: getPurchaseRows,

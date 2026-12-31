@@ -6,7 +6,7 @@ import { migrate } from '../../src/db/migrations';
 import { openDb } from './sqliteAdapter';
 
 /** Latest schema version (bump with each new migration). */
-const LATEST = 9;
+const LATEST = 10;
 
 const version = (raw: DatabaseSync) =>
   (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
@@ -76,4 +76,23 @@ test('v3 → v4 drops the catalog cache (matching rework) and keeps user data', 
   assert.equal(version(raw), LATEST);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM often_buy_cache').get() as { n: number }).n, 0);
   assert.equal((raw.prepare('SELECT COUNT(*) AS n FROM item_stats').get() as { n: number }).n, 1);
+});
+
+test('v9 → v10 removes cancelled and product-less Silpo orders only', async () => {
+  const { db, raw } = openDb();
+  await migrate(db, true);
+  raw.exec(`
+    INSERT INTO receipts (id, store, external_id, total_cents, raw_json) VALUES
+      (1, 'silpo', 'ok', 100, '{"status":"delivered"}'),
+      (2, 'silpo', 'cancelled', 100, '{"status":{"name":"Скасовано"}}'),
+      (3, 'silpo', 'empty', 100, '{"id":3}'),
+      (4, 'silpo', 'broken', 100, 'not json'),
+      (5, 'atb', 'atb-empty', 100, NULL);
+    INSERT INTO receipt_items (receipt_id, name) VALUES (1, 'Сир'), (2, 'Хліб'), (4, 'Кава');
+    PRAGMA user_version = 9;
+  `);
+  await migrate(db, true);
+  const ids = (sql: string) => raw.prepare(sql).all().map((r) => Object.values(r)[0]);
+  assert.deepEqual(ids('SELECT id FROM receipts ORDER BY id'), [1, 4, 5]);
+  assert.deepEqual(ids('SELECT receipt_id FROM receipt_items ORDER BY receipt_id'), [1, 4]);
 });

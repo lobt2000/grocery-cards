@@ -65,6 +65,7 @@ async function rebuild(): Promise<number> {
       if (isJunkItemName(row.name)) continue;
       const norm = normalizeItemName(row.name);
       if (!norm || norm.length < 2) continue;
+      if (row.qty != null && row.qty < 0) continue; // a return, not a purchase
       const qty = row.qty != null && row.qty > 0 ? row.qty : 1;
       let acc = map.get(norm);
       if (!acc) {

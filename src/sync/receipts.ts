@@ -13,6 +13,8 @@ export type ReceiptSyncResult = {
   atbUpdated: number;
   atbFetched: number;
   statsCount: number;
+  /** Logged-in stores whose receipts could not be loaded (fully) this time. */
+  failed: ('silpo' | 'atb')[];
 };
 
 /**
@@ -41,6 +43,7 @@ export async function syncAllReceipts(opts?: {
 
 async function fetchAllReceipts(): Promise<Omit<ReceiptSyncResult, 'statsCount'>> {
   const notes: string[] = [];
+  const failed: ('silpo' | 'atb')[] = [];
   let silpoInserted = 0;
   let atbInserted = 0;
   let atbUpdated = 0;
@@ -57,8 +60,10 @@ async function fetchAllReceipts(): Promise<Omit<ReceiptSyncResult, 'statsCount'>
         try {
           const r = await syncSilpoOfflineOrders();
           silpoInserted = r.inserted;
-          notes.push(t.sync.silpoInserted(r.inserted));
+          notes.push(r.offlineFailed ? t.sync.silpoPartial(r.inserted) : t.sync.silpoInserted(r.inserted));
+          if (r.offlineFailed) failed.push('silpo');
         } catch (e) {
+          failed.push('silpo');
           notes.push(t.sync.silpoErr(e instanceof Error ? e.message : String(e)));
         }
       })(),
@@ -77,6 +82,7 @@ async function fetchAllReceipts(): Promise<Omit<ReceiptSyncResult, 'statsCount'>
           atbFetched = r.fetched;
           notes.push(t.sync.atbLine(r.inserted, r.updated, r.fetched));
         } catch (e) {
+          failed.push('atb');
           notes.push(t.sync.atbErr(e instanceof Error ? e.message : String(e)));
         }
       })(),
@@ -87,7 +93,7 @@ async function fetchAllReceipts(): Promise<Omit<ReceiptSyncResult, 'statsCount'>
 
   await Promise.all(jobs);
 
-  return { notes, silpoInserted, atbInserted, atbUpdated, atbFetched };
+  return { notes, silpoInserted, atbInserted, atbUpdated, atbFetched, failed };
 }
 
 /**

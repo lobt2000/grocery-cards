@@ -30,7 +30,7 @@ export function CatalogResults({ label, color, results, added, onAdd, onRetry }:
       <Text style={[styles.title, { color }]}>{label}</Text>
       {status === 'loading' ? <ActivityIndicator color={color} style={styles.spinner} /> : null}
       {status === 'error' ? (
-        <Pressable accessibilityRole="button" onPress={onRetry}>
+        <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retry}>
           <Text style={styles.note}>{ts.searchFailed}</Text>
         </Pressable>
       ) : null}
@@ -99,6 +99,7 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontWeight: '700', fontSize: 15 },
   price: { color: colors.text, marginTop: 2 },
   old: { ...textStyles.caption, textDecorationLine: 'line-through' },
-  more: { paddingVertical: spacing.sm },
+  retry: { minHeight: 44, justifyContent: 'center' },
+  more: { minHeight: 44, justifyContent: 'center' },
   moreText: { fontWeight: '700' },
 });

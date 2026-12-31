@@ -84,7 +84,51 @@ export async function exportBackup(
 
 const NOT_OURS = 'Файл не схожий на резервну копію Grocery Cards';
 
-/** Validates the file's identity; throws a Ukrainian message for the user. */
+const DAMAGED = 'Резервну копію пошкоджено — нічого не змінено';
+
+type Check = (v: unknown) => boolean;
+const str: Check = (v) => typeof v === 'string';
+const num: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+const maybe =
+  (check: Check): Check =>
+  (v) =>
+    v == null || check(v);
+const shape =
+  (fields: Record<string, Check>): Check =>
+  (v) =>
+    v != null &&
+    typeof v === 'object' &&
+    Object.entries(fields).every(([k, check]) => check((v as Record<string, unknown>)[k]));
+const listOf =
+  (check: Check): Check =>
+  (v) =>
+    Array.isArray(v) && v.every(check);
+
+const itemOk = shape({ name: str, qty: maybe(num), unit_price_cents: maybe(num), product_key: maybe(str) });
+const receiptOk = shape({
+  store: (v) => v === 'silpo' || v === 'atb',
+  external_id: str,
+  bought_at: maybe(str),
+  total_cents: maybe(num),
+  raw_json: maybe(str),
+  items: maybe(listOf(itemOk)),
+});
+const rowsOk: Record<'itemFlags' | 'productLinks' | 'shopping' | 'priceAlerts', Check> = {
+  itemFlags: shape({ norm_name: str, starred_at: maybe(str), bookmarked_at: maybe(str), hidden_from_often_at: maybe(str) }),
+  productLinks: shape({ item_norm: str, store: str, external_key: str, verdict: str, updated_at: str }),
+  shopping: shape({
+    source: str,
+    norm_name: str,
+    display_name: str,
+    checked_at: maybe(str),
+    snoozed_until: maybe(str),
+    created_at: str,
+    picked: maybe(str),
+  }),
+  priceAlerts: shape({ key: str, name: str, thresholdCents: num }),
+};
+
+/** Validates the file and every row in it, before anything is written; throws a Ukrainian message. */
 export function parseBackup(text: string): BackupFile {
   let data: unknown;
   try {
@@ -98,9 +142,11 @@ export function parseBackup(text: string): BackupFile {
     throw new Error('Копію зроблено новішою версією застосунку — спершу оновіть його');
   }
   if (!Array.isArray(f.receipts)) throw new Error(NOT_OURS);
-  for (const list of [f.itemFlags, f.productLinks, f.shopping, f.priceAlerts]) {
-    if (list != null && !Array.isArray(list)) throw new Error(NOT_OURS);
+  for (const key of ['itemFlags', 'productLinks', 'shopping', 'priceAlerts'] as const) {
+    if (f[key] != null && !Array.isArray(f[key])) throw new Error(NOT_OURS);
+    if (f[key] && !listOf(rowsOk[key])(f[key])) throw new Error(DAMAGED);
   }
+  if (!listOf(receiptOk)(f.receipts)) throw new Error(DAMAGED);
   return {
     ...f,
     itemFlags: f.itemFlags ?? [],

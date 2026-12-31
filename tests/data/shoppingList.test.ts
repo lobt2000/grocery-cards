@@ -186,3 +186,13 @@ test('removing a manual item: undo puts it back in place with its tick, shop and
   await restoreManualItem(db, gone);
   assert.deepEqual((await loadShoppingState(db)).filter((s) => s.source === 'manual'), before.filter((s) => s.source === 'manual'));
 });
+
+test('adding an item whose prediction is ticked brings it back to the list', async () => {
+  const { db } = await fresh();
+  await setChecked(db, { source: 'auto', normName: 'хліб', displayName: 'Хліб' }, true, DAY1);
+  await addManualItem(db, 'хліб', DAY2);
+  assert.deepEqual(
+    (await loadShoppingState(db)).map((s) => [s.source, s.checkedAt]),
+    [['auto', null], ['manual', null]],
+  );
+});

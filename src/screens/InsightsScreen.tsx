@@ -161,6 +161,7 @@ export function InsightsScreen() {
               { borderLeftWidth: 4, borderLeftColor: tone },
               pressed && styles.pressed,
             ]}
+            accessibilityRole="button"
             onPress={() => openHistory(p.name, p.displayName)}
           >
             <View style={styles.rowTop}>
@@ -198,6 +199,7 @@ export function InsightsScreen() {
         return (
           <Pressable
             style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+            accessibilityRole="button"
             onPress={() => openHistory(m.name, m.displayName)}
           >
             <View style={styles.rowTop}>

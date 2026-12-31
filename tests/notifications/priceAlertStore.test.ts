@@ -44,3 +44,10 @@ test('corrupt storage reads as no alerts', async () => {
   asyncStore.set('priceAlerts.v1', '{oops');
   assert.deepEqual(await loadPriceAlerts(), []);
 });
+
+test('changes made at the same time do not overwrite each other', async () => {
+  await Promise.all(
+    ['a', 'b', 'c'].map((key) => upsertPriceAlert({ key, name: key, thresholdCents: 100 })),
+  );
+  assert.deepEqual((await loadPriceAlerts()).map((a) => a.key).sort(), ['a', 'b', 'c']);
+});

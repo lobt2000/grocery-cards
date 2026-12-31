@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import * as Brightness from 'expo-brightness';
+import { useKeepAwake } from 'expo-keep-awake';
+import { StatusBar } from 'expo-status-bar';
 import { TillCode } from '../components/TillCode';
 import { Button } from '../components/ui/Button';
 import { openSilpoQr } from '../till/officialApps';
@@ -8,7 +10,7 @@ import { useFullscreenCode } from '../hooks/useFullscreenCode';
 import { isBarcodeFriendly } from '../util/barcode';
 import { router, useLocalSearchParams } from 'expo-router';
 import { t } from '../i18n/uk';
-import { colors, spacing } from '../theme';
+import { colors, onWhite, spacing } from '../theme';
 
 /** Opened from a widget/shortcut on a cold start there is nothing to go back to. */
 function closeFullscreen() {
@@ -17,6 +19,8 @@ function closeFullscreen() {
 }
 
 export function FullscreenCodeScreen() {
+  // The code must not go dark while waiting for the scanner.
+  useKeepAwake();
   const params = useLocalSearchParams<{ store?: string }>();
   const store = params.store === 'atb' ? 'atb' : 'silpo';
   const { payload: code, loading, warnLine } = useFullscreenCode(store);
@@ -51,6 +55,7 @@ export function FullscreenCodeScreen() {
   if (!payload) {
     return (
       <Pressable style={styles.root} onPress={closeFullscreen}>
+        <StatusBar style="dark" />
         {loading ? (
           <ActivityIndicator color={accent} size="large" />
         ) : (
@@ -62,7 +67,8 @@ export function FullscreenCodeScreen() {
 
   return (
     <Pressable style={styles.root} onPress={closeFullscreen}>
-      <Text style={[styles.label, { color: accent }]}>{label}</Text>
+      <StatusBar style="dark" />
+      <Text style={[styles.label, { color: onWhite[store] }]}>{label}</Text>
       {warnLine ? <Text style={styles.stale}>{warnLine}</Text> : null}
       {showBarcode ? (
         <View style={styles.barcode}>

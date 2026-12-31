@@ -76,7 +76,7 @@ test('immediate body', () => {
 });
 
 test('digest body plurals', () => {
-  assert.equal(formatDigestBody(5, ['Молоко']), '5 товарів з твого списку на акції · Молоко');
+  assert.equal(formatDigestBody(5, ['Молоко']), '5 товарів з вашого списку на акції · Молоко');
   assert.match(formatDigestBody(1, []), /^1 товар /);
   assert.match(formatDigestBody(3, []), /^3 товари /);
   assert.match(formatDigestBody(12, []), /^12 товарів /);
@@ -113,4 +113,12 @@ test('tap payload', () => {
   assert.equal(isSaleNotifyData(SALE_NOTIFY_DATA), true);
   assert.equal(isSaleNotifyData({}), false);
   assert.equal(isSaleNotifyData(null), false);
+});
+
+test('an ended sale or a higher price is not a new sale', () => {
+  const both = matchesToSnapshotRows([{ ...base, atbOnSale: true, atbPriceCents: 3900 }]);
+  const onlySilpo = matchesToSnapshotRows([base]);
+  assert.deepEqual(diffSaleSnapshots(both, onlySilpo), []);
+  assert.deepEqual(diffSaleSnapshots(onlySilpo, matchesToSnapshotRows([{ ...base, silpoPriceCents: 5000 }])), []);
+  assert.equal(diffSaleSnapshots(onlySilpo, both).length, 1);
 });

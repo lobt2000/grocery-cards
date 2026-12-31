@@ -35,7 +35,7 @@ export async function loadShoppingState(db: SQLiteDatabase): Promise<ShoppingSta
 
 /**
  * Adds a manual item (re-adding a ticked one un-ticks it, re-adding one hidden with «не потрібно»
- * shows it again). `picked`: chosen from a shop's catalog; typing the same name later keeps it.
+ * shows it again). A ticked prediction of the same item is un-ticked too: it would hide this one. `picked`: chosen from a shop's catalog; typing the same name later keeps it.
  * False for blank text.
  */
 export async function addManualItem(
@@ -58,6 +58,7 @@ export async function addManualItem(
     picked ? JSON.stringify(picked) : null,
   );
   await unsnoozeAuto(db, norm);
+  await db.runAsync(`UPDATE shopping_items SET checked_at = NULL WHERE source = 'auto' AND norm_name = ?`, norm);
   return true;
 }
 

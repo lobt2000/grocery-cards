@@ -62,7 +62,7 @@ export const styles = StyleSheet.create({
   notifyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   notifyLabel: { color: colors.muted, fontSize: 12, flex: 1 },
   notifyHint: { color: colors.warn, fontSize: 11, lineHeight: 16, marginTop: spacing.xs },
-  notifyLink: { ...textStyles.link, fontSize: 12, marginTop: spacing.xs },
+  notifyLink: { ...textStyles.link, fontSize: 12, paddingVertical: spacing.md },
 
   card: {
     backgroundColor: colors.surface,
@@ -82,7 +82,7 @@ export const styles = StyleSheet.create({
   storeRows: { marginTop: 10, gap: 8 },
   storeRow: { borderLeftWidth: 3, borderLeftColor: colors.border, paddingLeft: 8 },
   storeLine: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
-  storeLabel: { width: 52, fontWeight: '800', fontSize: 11 },
+  storeLabel: { minWidth: 52, fontWeight: '800', fontSize: 11 },
   storeLabelInline: { fontWeight: '800', fontSize: 11 },
   storePrices: {
     flex: 1,
