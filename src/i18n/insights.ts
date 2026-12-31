@@ -13,7 +13,7 @@ export const ti = {
   loginAtb: 'Вхід в АТБ',
 
   runningLow: 'Закінчується',
-  runningLowEmpty: 'Поки нічого не закінчується. Прогноз потребує щонайменше 3 покупки товару.',
+  runningLowEmpty: 'Поки нічого не закінчується. Прогноз потребує щонайменше 3 покупок товару.',
   everyDays: (gap: number) => {
     const n = Math.max(1, Math.round(gap));
     if (n === 1) return 'купуєте щодня';
@@ -40,7 +40,7 @@ export const ti = {
   basketCheaper: (store: string, diff: string) => `${store} дешевше на ${diff}`,
   basketEqual: 'Однаково за ціною',
   basketBasis: (comparable: number, total: number) =>
-    `Порівняно ${comparable} з ${items(total)} звичного кошика за останніми відомими цінами.`,
+    `Порівняно ${comparable} з ${total} ${plural(total, 'товару', 'товарів', 'товарів')} звичного кошика за останніми відомими цінами.`,
   basketEmpty: 'Немає товарів із відомою ціною в обох мережах.',
 
   historyTitle: 'Історія ціни',

@@ -68,8 +68,12 @@ const ReceiptCard = memo(function ReceiptCard({
   );
 });
 
+const NO_ROWS: ReceiptRow[] = [];
+
 export function ReceiptsScreen() {
-  const [rows, setRows] = useState<ReceiptRow[]>([]);
+  /** null until the first load: «no receipts» must not flash before it. */
+  const [loaded, setLoaded] = useState<ReceiptRow[] | null>(null);
+  const rows = loaded ?? NO_ROWS;
   const [tab, setTab] = useState<ShopTab>('all');
   const [openId, setOpenId] = useState<number | null>(null);
   const [items, setItems] = useState<ReceiptItemRow[] | null>(null);
@@ -86,7 +90,7 @@ export function ReceiptsScreen() {
   );
 
   const load = useCallback(async () => {
-    setRows(await listReceipts(300));
+    setLoaded(await listReceipts());
   }, []);
 
   const showError = useCallback(
@@ -199,7 +203,7 @@ export function ReceiptsScreen() {
       keyExtractor={(r) => String(r.id)}
       renderItem={renderItem}
       ListHeaderComponent={header}
-      ListEmptyComponent={<Text style={styles.empty}>{emptyText}</Text>}
+      ListEmptyComponent={loaded ? <Text style={styles.empty}>{emptyText}</Text> : undefined}
       refreshControl={<RefreshControl refreshing={busy} onRefresh={() => void refresh()} tintColor={colors.text} />}
     />
   );

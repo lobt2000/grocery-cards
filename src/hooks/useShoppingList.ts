@@ -19,10 +19,10 @@ import {
   unsnoozeAuto,
   type RemovedItem,
 } from '../db/shoppingList';
-import { loadSnapshot } from '../notifications/snapshotStore';
 import type { SaleSnapshotRow } from '../notifications/types';
 import { ts } from '../i18n/shopping';
 import type { CatalogItem } from '../shopping/catalogSearch';
+import { loadSaleBadges } from '../shopping/saleBadges';
 import {
   buildShoppingList,
   type ShoppingFilter,
@@ -71,8 +71,8 @@ export function useShoppingList() {
     await write((db) => purgeShopping(db, at)).catch((e) => console.warn('[shopping] purge failed', e));
     const [predictions, sales, receipts] = await Promise.all([
       getPurchasePredictions({ maxRatio: 3, today: at }),
-      // The sale snapshot is optional: without it the list just has no badges.
-      loadSnapshot().catch(() => [] as SaleSnapshotRow[]),
+      // Sales are optional: without them the list just has no badges.
+      loadSaleBadges(at).catch(() => [] as SaleSnapshotRow[]),
       countReceipts(),
     ]);
     const state = await readState();
@@ -105,14 +105,17 @@ export function useShoppingList() {
     [src, now, filter],
   );
 
+  /** False when the write failed (the error is on screen): then nothing may claim success. */
   const run = useCallback(
-    async (fn: (db: SQLiteDatabase) => Promise<unknown>) => {
+    async (fn: (db: SQLiteDatabase) => Promise<unknown>): Promise<boolean> => {
       try {
         await write(fn);
         await reloadState();
         setError(null);
+        return true;
       } catch (e) {
         setError(message(e));
+        return false;
       }
     },
     [reloadState],
@@ -130,15 +133,21 @@ export function useShoppingList() {
   const addFromCatalog = useCallback(
     async (item: CatalogItem) => {
       const at = new Date();
-      const previous = src?.state.find((s) => s.source === 'manual' && s.normName === item.normName) ?? null;
+      const before = (source: 'manual' | 'auto') =>
+        src?.state.find((s) => s.source === source && s.normName === item.normName) ?? null;
+      const previous = before('manual');
+      const previousAuto = before('auto');
       const picked = { store: item.store, cents: item.cents, perKg: item.perKg, day: dayKey(at) };
-      await run((db) => addManualItem(db, item.name, at, picked));
+      if (!(await run((db) => addManualItem(db, item.name, at, picked)))) return;
       setToast({
         id: ++toastId.current,
         text: ts.added,
         onUndo: () => {
           setToast(null);
-          void run((db) => undoManualAdd(db, item.normName, previous));
+          void run(async (db) => {
+            await undoManualAdd(db, item.normName, previous);
+            await restoreAutoState(db, item.normName, previousAuto);
+          });
         },
       });
     },
@@ -160,7 +169,7 @@ export function useShoppingList() {
       // Remember the exact previous state so «Скасувати» can put it back (a long-press is easy to hit).
       const previous =
         src?.state.find((s) => s.source === 'auto' && s.normName === row.normName) ?? null;
-      await run((db) => snoozeAuto(db, { normName: row.normName, displayName: row.title }, until, at));
+      if (!(await run((db) => snoozeAuto(db, { normName: row.normName, displayName: row.title }, until, at)))) return;
       setToast({
         id: ++toastId.current,
         text: ts.hiddenUntil(until),

@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.md,
   },
-  link: { alignItems: 'center', marginBottom: 10 },
+  link: { alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   pressed: { opacity: 0.75 },
   blocked: { opacity: 0.5 },
   primaryText: { color: colors.onPrimary, fontWeight: '800' },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MIN_QUERY, searchStore, type CatalogItem } from '../shopping/catalogSearch';
 import type { Store } from '../shopping/picked';
 
@@ -15,6 +15,11 @@ export function useCatalogSearch(text: string) {
   const query = text.trim().replace(/\s+/g, ' ');
   const active = query.length >= MIN_QUERY;
   const [held, setHeld] = useState<Held>({ query: '', results: {} });
+  /** What is typed now, for answers that arrive late. */
+  const latest = useRef(query);
+  useEffect(() => {
+    latest.current = query;
+  }, [query]);
 
   const fetchStore = useCallback(async (store: Store, q: string, stopped: () => boolean) => {
     const result = await searchStore(store, q).then(
@@ -41,7 +46,7 @@ export function useCatalogSearch(text: string) {
   const retry = useCallback(
     (store: Store) => {
       setHeld((h) => ({ ...h, results: { ...h.results, [store]: LOADING } }));
-      void fetchStore(store, query, () => false);
+      void fetchStore(store, query, () => latest.current !== query);
     },
     [fetchStore, query],
   );

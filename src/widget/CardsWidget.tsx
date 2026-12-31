@@ -1,6 +1,6 @@
 import { FlexWidget, SvgWidget, TextWidget, type HexColor } from 'react-native-android-widget';
 import { t } from '../i18n/uk';
-import { colors } from '../theme';
+import { colors, onWhite } from '../theme';
 import type { WidgetModel } from './model';
 
 const hex = (c: string) => c as HexColor;
@@ -36,7 +36,7 @@ export function CardsWidget({ model }: { model: WidgetModel }) {
       >
         <TextWidget
           text={t.stores.silpo}
-          style={{ fontSize: 12, fontWeight: 'bold', color: hex(colors.silpo) }}
+          style={{ fontSize: 12, fontWeight: 'bold', color: hex(silpo.kind === 'barcode' ? onWhite.silpo : colors.silpo) }}
         />
         {silpo.kind === 'barcode' ? (
           <FlexWidget style={{ width: 'match_parent', flexDirection: 'column', alignItems: 'center' }}>

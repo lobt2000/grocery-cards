@@ -82,12 +82,17 @@ export type MonthlyDeps = {
   enabled: () => Promise<boolean>;
   getLastSent: () => Promise<string | null>;
   setLastSent: (month: string) => Promise<void>;
-  /** Best effort: last month's late receipts. A failure falls back to what is stored. */
-  syncReceipts: () => Promise<void>;
+  /** Last month's late receipts. False (or a throw) when a logged-in store could not be loaded. */
+  syncReceipts: () => Promise<boolean>;
   getSpend: () => Promise<MonthlySpend[]>;
   getRows: () => Promise<PurchaseRow[]>;
   present: (title: string, body: string) => Promise<boolean>;
 };
+
+/** Not at midnight: people sleep, and the shops still publish the last day's receipts. */
+const SEND_FROM_HOUR = 9;
+/** Until this day a failed receipt sync postpones the summary; later it uses what is stored. */
+const WAIT_UNTIL_DAY = 3;
 
 /** Sends last month's summary once. Returns whether it was shown. */
 export async function runMonthlySummaryWith(d: MonthlyDeps, now: Date): Promise<boolean> {
@@ -100,14 +105,22 @@ export async function runMonthlySummaryWith(d: MonthlyDeps, now: Date): Promise<
     return false;
   }
   if (lastSentMonth === month) return false;
+  if (now.getDate() === 1 && now.getHours() < SEND_FROM_HOUR) return false;
+  let synced = false;
   try {
-    await d.syncReceipts();
+    synced = await d.syncReceipts();
   } catch (e) {
-    console.warn('[monthly] receipt sync failed, using stored receipts', e);
+    console.warn('[monthly] receipt sync failed', e);
   }
+  const waiting = now.getDate() <= WAIT_UNTIL_DAY;
+  if (!synced && waiting) return false; // an incomplete total would never be corrected
   const spend = await d.getSpend();
   const probe = buildMonthlySummary({ spend, topItems: [], now, lastSentMonth });
-  if (!probe) return false;
+  if (!probe) {
+    // No receipts last month: stop asking (each try is a full sync).
+    if (!waiting) await d.setLastSent(month);
+    return false;
+  }
   const topItems = topItemsForMonth(await d.getRows(), probe.month, 3);
   const summary = buildMonthlySummary({ spend, topItems, now, lastSentMonth })!;
   if (!(await d.present(summary.title, summary.body))) return false;

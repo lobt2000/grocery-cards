@@ -28,6 +28,9 @@ export const colors = {
   atb: '#C4A035',
 };
 
+/** Store accents dark enough (AA) for text on the white code screens. */
+export const onWhite = { silpo: '#B84A03', atb: '#7A6110' };
+
 /** Selected-state tint: a color at ~13% alpha, e.g. tint(colors.primary). */
 export const tint = (hex: string) => `${hex}22`;
 

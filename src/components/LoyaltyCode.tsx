@@ -51,6 +51,7 @@ export function LoyaltyCode({
         : t.loyalty.qrReady;
   return (
     <Pressable
+      accessibilityRole="button"
       onPress={payload ? onPress : onSetupPress}
       onLongPress={onLongPress ?? onSetupPress}
       style={({ pressed }) => [styles.card, { borderColor: accent }, pressed && styles.pressed]}
@@ -66,7 +67,7 @@ export function LoyaltyCode({
                 if (!refreshing) onRefresh();
               }}
               accessibilityState={{ busy: refreshing, disabled: refreshing }}
-              hitSlop={10}
+              hitSlop={12}
               style={[styles.refreshBtn, { borderColor: accent }]}
               accessibilityRole="button"
               accessibilityLabel={t.loyalty.refresh}

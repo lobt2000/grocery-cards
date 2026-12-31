@@ -39,6 +39,13 @@ function shopMask(row: SaleSnapshotRow): number {
   return (row.silpoSaleCents != null ? 1 : 0) | (row.atbSaleCents != null ? 2 : 0);
 }
 
+/** A new sale in this shop, or a lower price; an ended sale or a higher price is no news. */
+function better(prev: number | null, next: number | null): boolean {
+  if (next == null) return false;
+  return prev == null || (next > 0 && prev > 0 && next < prev);
+}
+
+/** Changes worth a «new sales» notification. */
 export function diffSaleSnapshots(
   prev: SaleSnapshotRow[],
   next: SaleSnapshotRow[],
@@ -51,7 +58,7 @@ export function diffSaleSnapshots(
       changes.push({ ...n, kind: 'new' });
       continue;
     }
-    if (p.silpoSaleCents === n.silpoSaleCents && p.atbSaleCents === n.atbSaleCents) continue;
+    if (!better(p.silpoSaleCents, n.silpoSaleCents) && !better(p.atbSaleCents, n.atbSaleCents)) continue;
     changes.push({ ...n, kind: shopMask(p) !== shopMask(n) ? 'shop' : 'price' });
   }
   return changes;

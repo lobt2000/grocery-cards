@@ -54,6 +54,7 @@ async function loadPurchases(): Promise<PurchaseRow[]> {
   const out: PurchaseRow[] = [];
   for (const row of rows) {
     if (isJunkItemName(row.name)) continue;
+    if (row.qty != null && row.qty < 0) continue; // a return, not a purchase
     const name = normalizeItemName(row.name);
     const when = parseBoughtAt(row.bought_at);
     if (name.length < 2 || !when) continue;

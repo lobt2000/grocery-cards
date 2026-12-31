@@ -8,7 +8,7 @@ export function normalizePhone(phone: string): string {
   else if (digits.length === 9) digits = `380${digits}`;
   else if (digits.length === 11 && digits.startsWith('80')) digits = `3${digits}`;
   if (digits.length !== 12 || !digits.startsWith('380')) {
-    throw new Error('Use a UA phone: +380XXXXXXXXX or 0XXXXXXXXX');
+    throw new Error('Введіть український номер: +380XXXXXXXXX або 0XXXXXXXXX');
   }
   return `+${digits}`;
 }

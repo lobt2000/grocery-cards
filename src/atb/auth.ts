@@ -17,6 +17,8 @@ const OIDC_URL = 'https://mobapp.atbmarket.com/auth';
 const REGISTER_BASIC_AUTH = 'Basic cmVnX3VzZXI6YmFzaWMqODhwYXNzd29yZCFwcm9kOTk=';
 
 const EXPIRES_AT_KEY = 'atb_token_expires_at';
+/** Number an SMS was requested for; becomes the account's phone only after the code is accepted. */
+const PENDING_PHONE_KEY = 'atb_pending_phone';
 const AUTH_TIMEOUT_MS = 15_000;
 
 const NO_CACHE = {
@@ -66,24 +68,24 @@ export async function requestAtbOtp(phoneRaw: string): Promise<{ phone: string }
       data && typeof data === 'object'
         ? String((data as { message?: string }).message ?? JSON.stringify(data).slice(0, 200))
         : String(data).slice(0, 200);
-    throw new Error(`ATB OTP request failed (${res.status}): ${msg}`);
+    throw new Error(`АТБ не надіслав SMS (${res.status}): ${msg}`);
   }
   const smsToken =
     data && typeof data === 'object' ? String((data as { token?: string }).token ?? '') : '';
-  if (!smsToken) throw new Error('ATB did not return SMS token');
+  if (!smsToken) throw new Error('АТБ не надіслав SMS — спробуйте ще раз');
 
-  await secrets.setAtbPhone(phone);
+  await secrets.setRaw(PENDING_PHONE_KEY, phone);
   await secrets.setAtbSmsToken(smsToken);
   return { phone };
 }
 
 export async function verifyAtbOtp(otpRaw: string): Promise<void> {
-  const phone = await secrets.getAtbPhone();
+  const phone = (await secrets.getRaw(PENDING_PHONE_KEY)) ?? (await secrets.getAtbPhone());
   const smsToken = await secrets.getAtbSmsToken();
-  if (!phone || !smsToken) throw new Error('Request SMS code first');
+  if (!phone || !smsToken) throw new Error('Спершу надішліть SMS-код');
 
   const otp = otpRaw.trim();
-  if (!/^\d{4,8}$/.test(otp)) throw new Error('Enter the SMS code');
+  if (!/^\d{4,8}$/.test(otp)) throw new Error('Введіть код із SMS');
 
   const { verifier, challenge } = await generatePkce();
 
@@ -101,7 +103,7 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
   }, AUTH_TIMEOUT_MS);
   const authData = await readJson(rAuth);
   if (!rAuth.ok) {
-    throw new Error(`ATB /auth failed (${rAuth.status})`);
+    throw new Error(`АТБ не почав вхід (${rAuth.status}) — спробуйте пізніше`);
   }
   const loginUid =
     authData && typeof authData === 'object'
@@ -111,7 +113,7 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
             '',
         )
       : '';
-  if (!loginUid) throw new Error('ATB /auth did not return uid (Cloudflare or API change?)');
+  if (!loginUid) throw new Error('АТБ не почав вхід — спробуйте пізніше');
 
   const rInter = await fetchWithTimeout(`${OIDC_URL}/third_mobile/interaction/${loginUid}/login`, {
     method: 'POST',
@@ -128,13 +130,13 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
       interData && typeof interData === 'object'
         ? String((interData as { message?: string }).message ?? JSON.stringify(interData).slice(0, 180))
         : String(interData).slice(0, 180);
-    throw new Error(`ATB OTP verify failed (${rInter.status}): ${msg}`);
+    throw new Error(`АТБ не прийняв код (${rInter.status}): ${msg}`);
   }
   const returnTo =
     interData && typeof interData === 'object'
       ? String((interData as { returnTo?: string }).returnTo ?? '')
       : '';
-  if (!returnTo) throw new Error('ATB login missing returnTo');
+  if (!returnTo) throw new Error('АТБ не завершив вхід — спробуйте ще раз');
 
   const retUrl = returnTo.startsWith('http')
     ? returnTo
@@ -148,7 +150,7 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
   const authCode = extractCode(rCode, codeData);
   if (!authCode) {
     throw new Error(
-      `Could not extract OIDC code (status ${rCode.status}). RN may have followed redirects differently — try again.`,
+      `АТБ не завершив вхід (${rCode.status}) — спробуйте ще раз`,
     );
   }
 
@@ -158,13 +160,15 @@ export async function verifyAtbOtp(otpRaw: string): Promise<void> {
     grant_type: 'authorization_code',
     client_id: 'third_mobile',
   }).catch((e: unknown) => {
-    throw new Error(`ATB token exchange failed: ${e instanceof Error ? e.message : String(e)}`);
+    throw new Error(`АТБ не завершив вхід: ${e instanceof Error ? e.message : String(e)}`);
   });
-  if (!tokens.access_token && !tokens.id_token) throw new Error('ATB token response missing tokens');
+  if (!tokens.access_token && !tokens.id_token) throw new Error('АТБ не видав токен входу — спробуйте ще раз');
 
   await storeTokens(tokens);
   await secrets.setAtbRefreshToken(tokens.refresh_token || null);
   await secrets.setAtbSmsToken(null);
+  await secrets.setAtbPhone(phone);
+  await secrets.setRaw(PENDING_PHONE_KEY, null);
 }
 
 /** ATB APIs take the id_token; access_token is the fallback. */
@@ -221,11 +225,12 @@ export async function getAtbBearer(): Promise<string | null> {
 
 /** Authorized ATB request: proactive refresh, one retry on 401, AuthError if still rejected. */
 export function atbFetch(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  return fetchWithAuth(atbSession, url, init, { service: 'ATB', timeoutMs });
+  return fetchWithAuth(atbSession, url, init, { service: 'АТБ', timeoutMs });
 }
 
 export async function clearAtbAuth(): Promise<void> {
   await clearTokens();
   await secrets.setAtbSmsToken(null);
   await secrets.setAtbPhone(null);
+  await secrets.setRaw(PENDING_PHONE_KEY, null);
 }

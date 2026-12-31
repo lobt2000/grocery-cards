@@ -17,15 +17,14 @@ export type ReceiptItemRow = {
   product_key: string | null;
 };
 
-export async function listReceipts(limit = 100): Promise<ReceiptRow[]> {
+/** All receipts, newest first (small rows; the screen's list is virtualized). */
+export async function listReceipts(): Promise<ReceiptRow[]> {
   const db = await getDb();
   return db.getAllAsync<ReceiptRow>(
     `SELECT r.id, r.store, r.external_id, r.bought_at, r.total_cents,
             (SELECT COUNT(*) FROM receipt_items i WHERE i.receipt_id = r.id) AS item_count
      FROM receipts r
-     ORDER BY COALESCE(r.bought_at, '') DESC, r.id DESC
-     LIMIT ?`,
-    limit,
+     ORDER BY COALESCE(r.bought_at, '') DESC, r.id DESC`,
   );
 }
 

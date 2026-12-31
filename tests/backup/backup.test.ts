@@ -110,3 +110,18 @@ test('restored notification choices apply only on a phone never asked, and keep 
   assert.equal(restoredNotifySettings({ ...fresh, prompted: true }, backup), null);
   assert.equal(restoredNotifySettings(fresh, null), null);
 });
+
+test('a damaged row is refused before anything is written', async () => {
+  const src = await seed();
+  const good = JSON.parse(JSON.stringify(await exportBackup(src.db, EXTRAS, NOW)));
+  assert.equal(parseBackup(JSON.stringify(good)).receipts.length, 2);
+  for (const bad of [
+    { priceAlerts: [null] },
+    { priceAlerts: [{ key: 'norm:сир', name: 'Сир' }] },
+    { receipts: [{ ...good.receipts[0], store: 'other' }] },
+    { receipts: [{ ...good.receipts[0], items: [{ name: 5 }] }] },
+    { shopping: [{ source: 'manual' }] },
+  ]) {
+    assert.throws(() => parseBackup(JSON.stringify({ ...good, ...bad })), /пошкоджено/);
+  }
+});

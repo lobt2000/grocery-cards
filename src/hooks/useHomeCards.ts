@@ -63,10 +63,11 @@ export function useHomeCards() {
     setSilpo(await secrets.getSilpoCardPayload());
     setAtb(await secrets.getAtbCardPayload());
     setSilpoLoggedIn(Boolean(await secrets.getSilpoAccessToken()));
-    setAtbLoggedIn(Boolean(await getAtbBearer()));
     setUpdatedAt(await secrets.getSilpoCardUpdatedAt());
     // Best-effort: no receipts or a DB error keeps the default order.
     setFirstStore(likelyFirstStore(await loadRecentReceiptTimes().catch(() => []), new Date()));
+    // Last: it may wait for the network, and the cards must not swap places under a finger.
+    setAtbLoggedIn(Boolean(await getAtbBearer()));
   }, []);
 
   /** Refresh the Silpo card with a spinner; errors keep the cached number. */
@@ -177,6 +178,6 @@ export function useHomeCards() {
     atbEmpty: t.home.atbEmpty,
     silpoEmpty: t.home.silpoEmpty,
     firstStore,
-    silpoWarn: codeStale && silpo ? staleCodeLine(updatedAt, new Date()) : null,
+    silpoWarn: !codeStale ? null : silpo ? staleCodeLine(updatedAt, new Date()) : t.home.silpoRefreshFailed,
   };
 }

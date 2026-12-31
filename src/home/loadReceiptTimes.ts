@@ -6,7 +6,7 @@ import type { ReceiptTime } from './likelyStore';
 export async function loadRecentReceiptTimes(): Promise<ReceiptTime[]> {
   const db = await getDb();
   const rows = await db.getAllAsync<{ store: 'silpo' | 'atb'; bought_at: string }>(
-    `SELECT store, bought_at FROM receipts WHERE bought_at IS NOT NULL ORDER BY id DESC LIMIT 400`,
+    `SELECT store, bought_at FROM receipts WHERE bought_at IS NOT NULL ORDER BY bought_at DESC, id DESC LIMIT 400`,
   );
   const out: ReceiptTime[] = [];
   for (const r of rows) {

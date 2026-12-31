@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
+import { t } from '../i18n/uk';
 import { barRuns, encodeBarcode } from '../util/barcode';
 
 type Props = {
@@ -26,7 +27,7 @@ function BarcodeImpl({ value, width, height, showText = true }: Props) {
         height={height}
         viewBox={`0 0 ${modules} ${height}`}
         preserveAspectRatio="none"
-        accessibilityLabel={`Barcode ${value}`}
+        accessibilityLabel={t.loyalty.barcodeA11y(value)}
       >
         <Rect x={0} y={0} width={modules} height={height} fill="#fff" />
         {runs.map(([x, w]) => (

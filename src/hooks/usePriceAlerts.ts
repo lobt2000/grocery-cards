@@ -57,7 +57,12 @@ export function usePriceAlerts(showToast: (text: string) => void) {
         showToast(tn.alert.needPermission);
         return;
       }
-      await upsertPriceAlert({ key: t.key, name: t.name, thresholdCents });
+      try {
+        await upsertPriceAlert({ key: t.key, name: t.name, thresholdCents });
+      } catch {
+        showToast(tn.alert.saveFailed);
+        return;
+      }
       await reload();
       await syncBackgroundRegistration();
       showToast(tn.alert.saved(thresholdCents));
@@ -68,7 +73,12 @@ export function usePriceAlerts(showToast: (text: string) => void) {
   const remove = useCallback(
     async (t: PriceAlertTarget) => {
       setTarget(null);
-      await removePriceAlert(t.key);
+      try {
+        await removePriceAlert(t.key);
+      } catch {
+        showToast(tn.alert.saveFailed);
+        return;
+      }
       await reload();
       await syncBackgroundRegistration();
       showToast(tn.alert.removed);

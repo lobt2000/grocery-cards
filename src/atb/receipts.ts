@@ -89,7 +89,7 @@ function mapAtbEReceipt(row: unknown): ReceiptInput | null {
             ? L.qty
             : typeof L.quantity === 'number'
               ? L.quantity
-              : Number(L.qty) || null;
+              : Number(String(L.qty ?? '').replace(',', '.')) || null;
         const price = L.price ?? L.sum;
         let unitPriceCents: number | null = null;
         if (typeof price === 'number') unitPriceCents = toCents(price);
@@ -277,10 +277,10 @@ async function resolveClientIds(): Promise<string[]> {
 export async function syncAtbReceipts(
   limit = ATB_PAGE_SIZE,
 ): Promise<{ inserted: number; updated: number; fetched: number; note?: string }> {
-  if (!(await getAtbBearer())) throw new Error('ATB not logged in');
+  if (!(await getAtbBearer())) throw new Error('АТБ: немає входу');
 
   const clientIds = await resolveClientIds();
-  if (!clientIds.length) throw new Error('ATB phone missing — log in again');
+  if (!clientIds.length) throw new Error('АТБ: немає номера телефону — увійдіть знову');
 
   try {
     let inserted = 0;
@@ -313,6 +313,7 @@ export async function syncAtbReceipts(
           }
           if (!rows.length) break;
           localFetch += rows.length;
+          fetched += rows.length; // counted per page: a later page may fail
           const receipts: ReceiptInput[] = [];
           for (const row of rows) {
             const mapped = mapReceipt(row);
@@ -331,7 +332,6 @@ export async function syncAtbReceipts(
           if (rows.length < limit) break;
         }
         attempts.ok();
-        fetched += localFetch;
         notes.push(
           `receipts: rows=${localFetch} +${localInsert} upd=${localUpdate} unmapped=${unmapped}`,
         );

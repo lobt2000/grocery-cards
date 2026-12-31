@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { clearAtbAuth, getAtbBearer, requestAtbOtp, verifyAtbOtp } from '../atb/auth';
 import { importAtbTillCode } from '../atb/importTillCode';
 import { syncAtbReceipts } from '../atb/receipts';
 import { atbValidity, parseAtbTillCode } from '../atb/tillCode';
 import { Button } from '../components/ui/Button';
+import { SetupScreen } from '../components/ui/SetupScreen';
 import { TextField } from '../components/ui/TextField';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { afterStoreSync } from '../sync/receipts';
@@ -14,6 +15,7 @@ import { t } from '../i18n/uk';
 import { secrets } from '../storage/secrets';
 import { openAtbApp } from '../till/officialApps';
 import { colors, radius, spacing } from '../theme';
+import { confirmAction } from '../util/confirm';
 
 export function AtbSetupScreen() {
   const [phone, setPhone] = useState('');
@@ -27,12 +29,12 @@ export function AtbSetupScreen() {
   const [showLoginForm, setShowLoginForm] = useState(false);
 
   const refreshStatus = useCallback(async () => {
-    const bearer = await getAtbBearer();
-    const card = await secrets.getAtbCardPayload();
+    // Local data first: the login check may wait for the network.
+    setSavedQr(await secrets.getAtbCardPayload());
     const ph = await secrets.getAtbPhone();
-    setLoggedIn(Boolean(bearer));
-    setSavedQr(card);
     setSavedPhone(ph);
+    const bearer = await getAtbBearer();
+    setLoggedIn(Boolean(bearer));
     setShowLoginForm(!bearer);
     if (ph) setPhone((current) => current || ph);
   }, []);
@@ -91,24 +93,29 @@ export function AtbSetupScreen() {
       showSaved(parsed.code);
     });
 
-  const logout = async () => {
-    await clearAtbAuth();
-    setOtpSent(false);
-    setOtp('');
-    setMsg(t.atbSetup.loggedOut);
-    await refreshStatus();
-  };
+  const logout = () =>
+    confirmAction(t.atbSetup.logoutTitle, t.atbSetup.logoutBody, t.atbSetup.logoutAction, () => {
+      void run(async () => {
+        await clearAtbAuth();
+        setOtpSent(false);
+        setOtp('');
+        setMsg(t.atbSetup.loggedOut);
+        await refreshStatus();
+      });
+    });
 
-  const clearCard = async () => {
-    await secrets.setAtbCardPayload(null);
-    setManual('');
-    setSavedQr(null);
-    setMsg(t.atbSetup.tillCleared);
-  };
+  const clearCard = () =>
+    confirmAction(t.atbSetup.clearTitle, t.atbSetup.clearBody, t.atbSetup.clearAction, () => {
+      void run(async () => {
+        await secrets.setAtbCardPayload(null);
+        setManual('');
+        setSavedQr(null);
+        setMsg(t.atbSetup.tillCleared);
+      });
+    });
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-
+    <SetupScreen msg={msg}>
       {loggedIn ? (
         <View style={styles.statusBox}>
           <Text style={styles.statusOk}>{t.atbSetup.alreadyIn}</Text>
@@ -130,6 +137,7 @@ export function AtbSetupScreen() {
           <Button
             variant="link"
             label={t.atbSetup.logout}
+            disabled={busy}
             onPress={logout}
             textStyle={styles.clearText}
           />
@@ -199,21 +207,20 @@ export function AtbSetupScreen() {
         autoCorrect={false}
       />
       <Button variant="secondary" label={t.atbSetup.saveTill} disabled={busy || !manual.trim()} onPress={saveManual} />
-      <Button
-        variant="link"
-        label={t.atbSetup.clearTill}
-        onPress={clearCard}
-        textStyle={styles.clearText}
-      />
-
-      {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-    </ScrollView>
+      {savedQr ? (
+        <Button
+          variant="link"
+          label={t.atbSetup.clearTill}
+          disabled={busy}
+          onPress={clearCard}
+          textStyle={styles.clearText}
+        />
+      ) : null}
+    </SetupScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: spacing.xl, paddingBottom: 40 },
   sub: { color: colors.muted, marginBottom: spacing.lg, lineHeight: 20 },
   statusBox: {
     backgroundColor: colors.surface,
@@ -228,7 +235,6 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontWeight: '600', marginBottom: 6 },
   hint: { color: colors.muted, fontSize: 12, marginBottom: spacing.sm },
   clearText: { color: colors.muted, fontWeight: '400' },
-  msg: { color: colors.info, marginTop: 10, lineHeight: 18 },
   qrBox: {
     backgroundColor: colors.surface,
     borderRadius: radius.xl,

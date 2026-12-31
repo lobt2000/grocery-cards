@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Button } from '../components/ui/Button';
+import { SetupScreen } from '../components/ui/SetupScreen';
 import { TextField } from '../components/ui/TextField';
 import { useAsyncAction } from '../hooks/useAsyncAction';
 import { afterStoreSync } from '../sync/receipts';
@@ -14,19 +15,22 @@ import {
 import { fetchAndStoreSilpoLoyaltyCard, syncSilpoOfflineOrders } from '../silpo/mcpClient';
 import { CARD_SOURCE_MANUAL, normalizeCardPayload, secrets } from '../storage/secrets';
 import { colors, radius, spacing } from '../theme';
+import { confirmAction } from '../util/confirm';
 
 async function afterLogin(): Promise<string> {
   // Login already succeeded — a card-lookup failure must not block receipt sync.
   let cardNote: string;
   try {
-    cardNote = (await fetchAndStoreSilpoLoyaltyCard()).slice(0, 8);
+    cardNote = t.silpoSetup.cardSaved((await fetchAndStoreSilpoLoyaltyCard()).slice(0, 8));
   } catch (e) {
-    cardNote = `— (${e instanceof Error ? e.message : String(e)})`;
+    cardNote = t.silpoSetup.cardFailed(e instanceof Error ? e.message : String(e));
   }
   let syncNote = '';
   try {
     const sync = afterStoreSync(await syncSilpoOfflineOrders());
-    syncNote = t.silpoSetup.syncOk(sync.inserted);
+    syncNote = sync.offlineFailed
+      ? t.silpoSetup.syncedPartly(sync.inserted)
+      : t.silpoSetup.syncOk(sync.inserted);
   } catch (e) {
     syncNote = t.silpoSetup.syncLater(e instanceof Error ? e.message : String(e));
   }
@@ -58,7 +62,7 @@ export function SilpoSetupScreen() {
 
   const login = async () => {
     Alert.alert(t.silpoSetup.alertTitle, t.silpoSetup.alertBody, [
-      { text: t.silpoSetup.cancel, style: 'cancel' },
+      { text: t.common.cancel, style: 'cancel' },
       {
         text: t.silpoSetup.openLogin,
         onPress: () => {
@@ -96,7 +100,7 @@ export function SilpoSetupScreen() {
   const syncOnly = () =>
     run(async () => {
       const sync = afterStoreSync(await syncSilpoOfflineOrders());
-      setMsg(t.silpoSetup.synced(sync.inserted, sync.note ?? ''));
+      setMsg(sync.offlineFailed ? t.silpoSetup.syncedPartly(sync.inserted) : t.silpoSetup.synced(sync.inserted));
     });
 
   const saveManual = async () => {
@@ -111,18 +115,34 @@ export function SilpoSetupScreen() {
     router.back();
   };
 
-  const logout = async () => {
-    await resetSilpoOAuthClient();
+  const removeCard = async () => {
     await secrets.setSilpoCardPayload(null);
     await secrets.setSilpoCardSource(null);
-    setAwaitingPaste(false);
-    setMsg(t.silpoSetup.loggedOut);
-    await refreshStatus();
   };
 
-  return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  const logout = () =>
+    confirmAction(t.silpoSetup.logoutTitle, t.silpoSetup.logoutBody, t.silpoSetup.logoutAction, () => {
+      void run(async () => {
+        await resetSilpoOAuthClient();
+        await removeCard();
+        setAwaitingPaste(false);
+        setMsg(t.silpoSetup.loggedOut);
+        await refreshStatus();
+      });
+    });
 
+  /** A card typed by hand, or left after the login expired: «Вийти» is not on screen then. */
+  const clearCard = () =>
+    confirmAction(t.silpoSetup.clearCardTitle, t.silpoSetup.clearCardBody, t.silpoSetup.clearCardAction, () => {
+      void run(async () => {
+        await removeCard();
+        setMsg(t.silpoSetup.cardCleared);
+        await refreshStatus();
+      });
+    });
+
+  return (
+    <SetupScreen msg={msg}>
       {loggedIn ? (
         <View style={styles.statusBox}>
           <Text style={styles.statusOk}>{t.silpoSetup.alreadyIn}</Text>
@@ -144,14 +164,23 @@ export function SilpoSetupScreen() {
           <Button
             variant="link"
             label={t.silpoSetup.logout}
+            disabled={busy}
             onPress={logout}
-            style={styles.clear}
             textStyle={styles.clearText}
           />
         </View>
       ) : (
         <Text style={styles.sub}>{t.silpoSetup.notLogged}</Text>
       )}
+      {!loggedIn && hasCard ? (
+        <Button
+          variant="link"
+          label={t.silpoSetup.clearCard}
+          disabled={busy}
+          onPress={clearCard}
+          textStyle={styles.clearText}
+        />
+      ) : null}
 
       {showLoginForm ? (
         <>
@@ -191,14 +220,11 @@ export function SilpoSetupScreen() {
       />
       <Button variant="secondary" label={t.silpoSetup.saveManual} onPress={saveManual} />
 
-      {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-    </ScrollView>
+    </SetupScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: spacing.xl, paddingBottom: 40 },
   sub: { color: colors.muted, marginBottom: spacing.lg, lineHeight: 20 },
   statusBox: {
     backgroundColor: colors.surface,
@@ -228,7 +254,5 @@ const styles = StyleSheet.create({
   pasteTitle: { color: colors.text, fontWeight: '700', marginBottom: 6 },
   or: { color: colors.muted, marginBottom: spacing.sm, fontSize: 12, lineHeight: 18 },
   input: { backgroundColor: colors.bg, marginBottom: 10, minHeight: 48 },
-  clear: { marginBottom: spacing.xs },
   clearText: { color: colors.muted, fontWeight: '400' },
-  msg: { color: colors.info, marginTop: spacing.sm, lineHeight: 18 },
 });
