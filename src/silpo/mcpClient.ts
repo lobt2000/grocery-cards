@@ -6,6 +6,7 @@ import { AuthError, createAttemptTracker, isAuthError } from '../util/http';
 import { pickBestObjectArray, pickBestOrderArray, summarizeShape } from '../util/jsonShape';
 import { toCents } from '../util/money';
 import { clearSilpoContextCache, resolveSilpoContext } from './context';
+import { isCancelledOrder, orderStatuses } from './orderStatus';
 import { mcpCall } from './rpc';
 
 export { pickCardPayload } from './cardPicker';
@@ -135,17 +136,27 @@ function mapOrderLike(order: unknown, store: 'silpo' = 'silpo'): ReceiptInput | 
 async function ingestOrders(
   data: unknown,
   label: string,
-  opts?: { quiet?: boolean },
+  opts?: {
+    quiet?: boolean;
+    /** Online orders: one without a single product (as cancelled ones come) is not a purchase. */
+    needItems?: boolean;
+    /** Counts each order status seen, for diagnostics. */
+    statuses?: Map<string, number>;
+  },
 ): Promise<{ inserted: number; candidates: number; unmapped: number; dup: number }> {
   const orders = extractOrders(data);
   const receipts: ReceiptInput[] = [];
   let unmapped = 0;
   for (const order of orders) {
+    const status = orderStatuses(order).join('/').slice(0, 60) || '—';
+    opts?.statuses?.set(status, (opts.statuses.get(status) ?? 0) + 1);
+    if (isCancelledOrder(order)) continue;
     const mapped = mapOrderLike(order);
     if (!mapped) {
       unmapped += 1;
       continue;
     }
+    if (opts?.needItems && !mapped.items?.length) continue;
     receipts.push(mapped);
   }
   const inserted = (await upsertReceipts(receipts)).filter(Boolean).length;
@@ -201,10 +212,15 @@ export async function syncSilpoOfflineOrders(): Promise<{
 
     try {
       let known = 0;
+      const statuses = new Map<string, number>();
       for (let page = 0; page < SILPO_ONLINE_MAX_PAGES; page += 1) {
         const offset = page * SILPO_OFFLINE_PAGE;
         const online = await mcpCall('silpo_get_my_online_orders', { limit: SILPO_OFFLINE_PAGE, offset });
-        const r = await ingestOrders(online, 'online_orders', { quiet: page > 0 });
+        const r = await ingestOrders(online, 'online_orders', {
+          quiet: page > 0,
+          needItems: true,
+          statuses,
+        });
         attempts.ok();
         inserted += r.inserted;
         unmapped += r.unmapped;
@@ -215,6 +231,11 @@ export async function syncSilpoOfflineOrders(): Promise<{
         known = r.inserted === 0 ? known + 1 : 0;
         if (known >= SILPO_KNOWN_PAGES_STOP) break;
       }
+      await appendDiagnostic({
+        store: 'silpo',
+        at: new Date().toISOString(),
+        summary: `online statuses: ${[...statuses].map(([s, n]) => `${s} ×${n}`).join(', ')}`,
+      });
     } catch (e) {
       if (isAuthError(e)) throw e;
       notes.push(attempts.fail('online', e));

@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { isCancelledOrder } from '../silpo/orderStatus';
 import { normalizeItemName } from '../util/itemName';
 
 /**
@@ -54,6 +55,25 @@ async function copyBranchFlags(db: SQLiteDatabase): Promise<string> {
         VALUES (${sqlText(norm)}, ${sqlText(r.starred)}, ${sqlText(r.bookmarked_at)}, ${sqlText(r.hidden_from_often_at)});`;
     })
     .join('\n');
+}
+
+/** Silpo orders saved before cancelled ones were filtered: cancelled by status, or without products. */
+async function dropCancelledOrders(db: SQLiteDatabase): Promise<string> {
+  const rows = await db.getAllAsync<{ id: number; raw_json: string | null; items: number }>(
+    `SELECT r.id, r.raw_json, (SELECT COUNT(*) FROM receipt_items i WHERE i.receipt_id = r.id) AS items
+     FROM receipts r WHERE r.store = 'silpo'`,
+  );
+  const cancelled = (raw: string | null) => {
+    try {
+      return raw != null && isCancelledOrder(JSON.parse(raw));
+    } catch {
+      return false;
+    }
+  };
+  const ids = rows.filter((r) => r.items === 0 || cancelled(r.raw_json)).map((r) => r.id);
+  if (!ids.length) return '';
+  return `DELETE FROM receipt_items WHERE receipt_id IN (${ids.join(',')});
+    DELETE FROM receipts WHERE id IN (${ids.join(',')});`;
 }
 
 const MIGRATIONS: Migration[] = [
@@ -167,6 +187,8 @@ const MIGRATIONS: Migration[] = [
   );`,
   // v9: shop + price of a list item picked from a catalog (JSON, see shopping/picked.ts).
   (db) => addMissingColumns(db, 'shopping_items', { picked: 'TEXT' }),
+  // v10: cancelled Silpo orders are not purchases.
+  dropCancelledOrders,
 ];
 
 async function readVersion(db: SQLiteDatabase): Promise<number> {
