@@ -10,11 +10,14 @@ import {
   addManualItem,
   loadShoppingState,
   purgeShopping,
+  removeManualItem,
   restoreAutoState,
+  restoreManualItem,
   setChecked,
   snoozeAuto,
   undoManualAdd,
   unsnoozeAuto,
+  type RemovedItem,
 } from '../db/shoppingList';
 import { loadSnapshot } from '../notifications/snapshotStore';
 import type { SaleSnapshotRow } from '../notifications/types';
@@ -170,6 +173,28 @@ export function useShoppingList() {
     [run, src],
   );
 
+  /** Items the user added are deleted; predicted ones come back by themselves, so they are snoozed. */
+  const remove = useCallback(
+    async (row: ShoppingRow) => {
+      if (row.source !== 'manual') return;
+      let gone: RemovedItem | null = null;
+      await run(async (db) => {
+        gone = await removeManualItem(db, row.normName);
+      });
+      if (!gone) return;
+      const item: RemovedItem = gone;
+      setToast({
+        id: ++toastId.current,
+        text: ts.removed,
+        onUndo: () => {
+          setToast(null);
+          void run((db) => restoreManualItem(db, item));
+        },
+      });
+    },
+    [run],
+  );
+
   return {
     ...lists,
     filter,
@@ -179,6 +204,7 @@ export function useShoppingList() {
     addFromCatalog,
     toggle,
     unhide,
+    remove,
     snooze,
     toast,
     hideToast,

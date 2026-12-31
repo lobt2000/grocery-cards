@@ -77,19 +77,25 @@ export function ShoppingListScreen() {
 
   const renderRow = ({ item, section }: { item: ShoppingRow; section: ListSection }) => {
     if (section.key === 'hidden') return renderHidden(item);
-    const canSnooze = item.source === 'auto' && !item.checked;
+    // Long-press: hide a predicted item until its next expected purchase, delete one the user added.
+    const longPress =
+      item.source === 'manual'
+        ? { run: () => void list.remove(item), label: ts.removeA11y, hint: ts.removeA11yHint }
+        : item.checked
+          ? null
+          : { run: () => void list.snooze(item), label: ts.snoozeA11y, hint: ts.snoozeA11yHint };
     return (
       <Pressable
         accessibilityRole="checkbox"
         accessibilityState={{ checked: item.checked }}
-        accessibilityHint={canSnooze ? ts.snoozeA11yHint : undefined}
-        accessibilityActions={canSnooze ? [{ name: 'activate' }, { name: 'longpress', label: ts.snoozeA11y }] : undefined}
+        accessibilityHint={longPress?.hint}
+        accessibilityActions={longPress ? [{ name: 'activate' }, { name: 'longpress', label: longPress.label }] : undefined}
         onAccessibilityAction={(e) => {
-          if (e.nativeEvent.actionName === 'longpress' && canSnooze) void list.snooze(item);
+          if (e.nativeEvent.actionName === 'longpress') longPress?.run();
           else if (e.nativeEvent.actionName === 'activate') void list.toggle(item);
         }}
         onPress={() => void list.toggle(item)}
-        onLongPress={canSnooze ? () => void list.snooze(item) : undefined}
+        onLongPress={longPress?.run}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
       >
         <Ionicons
@@ -161,7 +167,7 @@ export function ShoppingListScreen() {
           );
         })}
       </View>
-      {search.active ? null : <Text style={styles.hint}>{ts.snoozeHint}</Text>}
+      {search.active ? null : <Text style={styles.hint}>{ts.rowHint}</Text>}
       {list.error ? <Text style={styles.error}>{list.error}</Text> : null}
     </View>
   );

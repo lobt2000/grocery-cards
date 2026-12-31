@@ -6,7 +6,9 @@ import {
   addManualItem,
   loadShoppingState,
   purgeShopping,
+  removeManualItem,
   restoreAutoState,
+  restoreManualItem,
   setChecked,
   snoozeAuto,
   undoManualAdd,
@@ -161,4 +163,26 @@ test('an unreadable pick is ignored', async () => {
     raw.prepare('UPDATE shopping_items SET picked = ?').run(bad);
     assert.equal((await loadShoppingState(db))[0].picked, null, bad);
   }
+});
+
+test('removing a manual item: undo puts it back in place with its tick, shop and price', async () => {
+  const { db } = await fresh();
+  const picked = { store: 'silpo' as const, cents: 5490, perKg: false, day: '2026-12-23' };
+  await addManualItem(db, 'Молоко', DAY1, picked);
+  await addManualItem(db, 'Батарейки', DAY2);
+  await setChecked(db, { source: 'manual', normName: 'молоко', displayName: 'Молоко' }, true, DAY1);
+  // A predicted item with the same name keeps its own state.
+  await snoozeAuto(db, { normName: 'молоко', displayName: 'Молоко' }, '2027-01-22', DAY2);
+  const before = await loadShoppingState(db);
+
+  const gone = await removeManualItem(db, 'молоко');
+  assert.ok(gone);
+  assert.deepEqual(
+    (await loadShoppingState(db)).map((s) => `${s.source}:${s.normName}`),
+    ['manual:батарейки', 'auto:молоко'],
+  );
+  assert.equal(await removeManualItem(db, 'молоко'), null);
+
+  await restoreManualItem(db, gone);
+  assert.deepEqual((await loadShoppingState(db)).filter((s) => s.source === 'manual'), before.filter((s) => s.source === 'manual'));
 });

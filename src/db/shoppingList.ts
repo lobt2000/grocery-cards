@@ -61,6 +61,40 @@ export async function addManualItem(
   return true;
 }
 
+/** A removed manual row, exactly as stored, so undo puts it back in the same place. */
+export type RemovedItem = {
+  norm_name: string;
+  display_name: string;
+  checked_at: string | null;
+  created_at: string;
+  picked: string | null;
+};
+
+/** Deletes a manual item; returns what was deleted (null = it wasn't there). */
+export async function removeManualItem(db: SQLiteDatabase, normName: string): Promise<RemovedItem | null> {
+  const row = await db.getFirstAsync<RemovedItem>(
+    `SELECT norm_name, display_name, checked_at, created_at, picked
+     FROM shopping_items WHERE source = 'manual' AND norm_name = ?`,
+    normName,
+  );
+  if (!row) return null;
+  await db.runAsync(`DELETE FROM shopping_items WHERE source = 'manual' AND norm_name = ?`, normName);
+  return row;
+}
+
+/** Undo for removeManualItem. */
+export async function restoreManualItem(db: SQLiteDatabase, row: RemovedItem): Promise<void> {
+  await db.runAsync(
+    `INSERT OR REPLACE INTO shopping_items (source, norm_name, display_name, checked_at, created_at, picked)
+     VALUES ('manual', ?, ?, ?, ?, ?)`,
+    row.norm_name,
+    row.display_name,
+    row.checked_at,
+    row.created_at,
+    row.picked,
+  );
+}
+
 /** Undo for an add: put the manual item's previous state back (null = it wasn't on the list). */
 export async function undoManualAdd(
   db: SQLiteDatabase,
