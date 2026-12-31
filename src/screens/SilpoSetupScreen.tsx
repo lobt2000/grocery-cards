@@ -112,7 +112,7 @@ export function SilpoSetupScreen() {
     await secrets.setSilpoCardPayload(normalized);
     await secrets.setSilpoCardSource(CARD_SOURCE_MANUAL);
     await refreshStatus();
-    router.back();
+    if (router.canGoBack()) router.back();
   };
 
   const removeCard = async () => {

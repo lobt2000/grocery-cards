@@ -51,7 +51,6 @@ export function LoyaltyCode({
         : t.loyalty.qrReady;
   return (
     <Pressable
-      accessibilityRole="button"
       onPress={payload ? onPress : onSetupPress}
       onLongPress={onLongPress ?? onSetupPress}
       style={({ pressed }) => [styles.card, { borderColor: accent }, pressed && styles.pressed]}
