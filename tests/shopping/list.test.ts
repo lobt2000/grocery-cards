@@ -36,6 +36,7 @@ const auto = (normName: string, over: Partial<ShoppingState> = {}): ShoppingStat
   source: 'auto',
   checkedAt: null,
   snoozedUntil: null,
+  picked: null,
   ...over,
 });
 
@@ -45,6 +46,7 @@ const manual = (text: string, over: Partial<ShoppingState> = {}): ShoppingState 
   source: 'manual',
   checkedAt: null,
   snoozedUntil: null,
+  picked: null,
   ...over,
 });
 
@@ -151,4 +153,19 @@ test('snoozed items are listed as hidden, so they can be brought back', () => {
   // The store filter never hides them.
   assert.equal(build({ ...input, filter: 'atb' }).hidden.length, 1);
   assert.equal(build({ ...input, state: [] }).hidden.length, 0);
+});
+
+test('an item picked from a catalog shows its shop and price and follows the shop filter', () => {
+  const state = [
+    manual('Молоко Ферма 900г', { picked: { store: 'silpo', cents: 5490, perKg: false, day: '2026-12-22' } }),
+    manual('Банан', { picked: { store: 'atb', cents: 5990, perKg: true, day: '2026-12-23' } }),
+    manual('батарейки'),
+  ];
+  assert.deepEqual(build({ state }).toBuy.map((r) => r.subtitle), [
+    'Сільпо · 54.90 ₴ (22.12)',
+    'АТБ · 59.90 ₴/кг (23.12)',
+    null,
+  ]);
+  assert.deepEqual(build({ state, filter: 'silpo' }).toBuy.map((r) => r.title), ['Молоко Ферма 900г', 'батарейки']);
+  assert.deepEqual(build({ state, filter: 'atb' }).toBuy.map((r) => r.title), ['Банан', 'батарейки']);
 });

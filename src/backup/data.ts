@@ -28,6 +28,7 @@ type ShoppingRow = {
   checked_at: string | null;
   snoozed_until: string | null;
   created_at: string;
+  picked?: string | null;
 };
 
 export type BackupFile = {
@@ -74,7 +75,7 @@ export async function exportBackup(
       'SELECT item_norm, store, external_key, verdict, updated_at FROM product_links',
     ),
     shopping: await db.getAllAsync<ShoppingRow>(
-      'SELECT source, norm_name, display_name, checked_at, snoozed_until, created_at FROM shopping_items ORDER BY created_at, rowid',
+      'SELECT source, norm_name, display_name, checked_at, snoozed_until, created_at, picked FROM shopping_items ORDER BY created_at, rowid',
     ),
     priceAlerts: extras.priceAlerts,
     notifySettings: extras.notifySettings,
@@ -197,14 +198,15 @@ export async function importBackup(db: SQLiteDatabase, file: BackupFile): Promis
   for (const s of file.shopping) {
     counts.shopping += changed(
       await db.runAsync(
-        `INSERT OR IGNORE INTO shopping_items (source, norm_name, display_name, checked_at, snoozed_until, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO shopping_items (source, norm_name, display_name, checked_at, snoozed_until, created_at, picked)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         s.source,
         s.norm_name,
         s.display_name,
         s.checked_at,
         s.snoozed_until,
         s.created_at,
+        s.picked ?? null, // absent in older backups
       ),
     );
   }

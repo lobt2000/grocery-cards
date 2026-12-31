@@ -353,6 +353,15 @@ export async function searchSilpoEcom(query: string, limit = 8): Promise<SilpoCa
 }
 
 /**
+ * Plain storefront search in Silpo's own (loose) order, for browsing by hand. searchSilpoEcom is for
+ * finding the SAME product and drops everything else.
+ */
+export async function searchSilpoCatalog(query: string): Promise<SilpoCatalogHit[]> {
+  const rows = await fetchSilpoEcomRaw(query.trim(), SEARCH_ROWS);
+  return rows.map(mapProduct).filter((h): h is SilpoCatalogHit => h != null);
+}
+
+/**
  * Batch через ecom API (паралельно, без логіну).
  * MCP більше не блокує «Часто купую».
  * A query whose search failed is absent from the map (an empty list is a real miss).
